@@ -1,4 +1,4 @@
-/* The Lawyer's Diary - interface text in English and Hindi.
+/* LawSap - interface text in English and Hindi.
    The product name is a brand and is never translated. Hindi wording is a draft for review.
    Entries that depend on a count are functions. */
 window.I18N = {
@@ -32,7 +32,7 @@ window.I18N = {
     'team.resetPw': 'New password', 'team.newPw': 'New password for this member (at least 8 characters):', 'team.pwSet': 'Password set.',
     'err.weakPassword': 'The password must have at least 8 characters.', 'err.badPassword': 'The current password is incorrect.',
     'err.taken': 'Someone with this email or mobile number is already in the diary.', 'err.hasMoney': 'This job has payments or charges in Accounts; void those first.',
-    'app.name': "The Lawyer's Diary",
+    'app.name': "LawSap",
     'app.chamber': 'Demo chamber',
     'demo.note': 'Demo. Every name, case and document here is fictional.',
     loading: 'Loading…',
@@ -202,7 +202,7 @@ window.I18N = {
     'me.channelsNote': 'In this demo SMS and WhatsApp are shown as previews and nothing is sent to a phone. Emails go to a demo inbox.',
     'me.saved': 'Saved',
     'me.app': 'Install the app',
-    'me.appText': "Add The Lawyer's Diary to your phone's home screen. It opens like an app and can show notifications.",
+    'me.appText': "Add LawSap to your phone's home screen. It opens like an app and can show notifications.",
     'me.install': 'Install', 'me.installed': 'Installed. You are using the app.',
     'me.installHint': 'Android: browser menu → Add to Home screen. iPhone: Share → Add to Home Screen.',
     'me.privacy': 'Privacy and consent (DPDP)', 'me.consentOn': 'Consent recorded {d}',
@@ -660,7 +660,7 @@ window.I18N = {
     'team.resetPw': 'नया पासवर्ड', 'team.newPw': 'इस सदस्य का नया पासवर्ड (कम से कम 8 अक्षर):', 'team.pwSet': 'पासवर्ड सेट हुआ।',
     'err.weakPassword': 'पासवर्ड में कम से कम 8 अक्षर होने चाहिए।', 'err.badPassword': 'वर्तमान पासवर्ड गलत है।',
     'err.taken': 'इस ईमेल या मोबाइल नंबर से कोई पहले से डायरी में है।', 'err.hasMoney': 'इस कार्य के भुगतान या वसूली लेखा में दर्ज हैं; पहले उन्हें निरस्त करें।',
-    'app.name': "The Lawyer's Diary",
+    'app.name': "LawSap",
     'app.chamber': 'डेमो चैंबर',
     'demo.note': 'डेमो। यहाँ हर नाम, मुकदमा और दस्तावेज़ काल्पनिक है।',
     loading: 'लोड हो रहा है…',
@@ -830,7 +830,7 @@ window.I18N = {
     'me.channelsNote': 'इस डेमो में SMS और WhatsApp केवल पूर्वावलोकन के रूप में दिखते हैं और किसी फ़ोन पर कुछ नहीं भेजा जाता। ईमेल एक डेमो इनबॉक्स में जाते हैं।',
     'me.saved': 'सहेजा गया',
     'me.app': 'ऐप इंस्टॉल करें',
-    'me.appText': "The Lawyer's Diary को अपने फ़ोन की होम स्क्रीन पर जोड़ें। यह ऐप की तरह खुलेगा और सूचनाएँ दिखा सकेगा।",
+    'me.appText': "LawSap को अपने फ़ोन की होम स्क्रीन पर जोड़ें। यह ऐप की तरह खुलेगा और सूचनाएँ दिखा सकेगा।",
     'me.install': 'इंस्टॉल करें', 'me.installed': 'इंस्टॉल है। आप ऐप का उपयोग कर रहे हैं।',
     'me.installHint': 'Android: ब्राउज़र मेनू → होम स्क्रीन में जोड़ें। iPhone: शेयर → होम स्क्रीन में जोड़ें।',
     'me.privacy': 'गोपनीयता और सहमति (DPDP)', 'me.consentOn': 'सहमति दर्ज: {d}',

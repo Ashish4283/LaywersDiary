@@ -1,4 +1,4 @@
-/* The Lawyer's Diary - admin page */
+/* LawSap - admin page */
 (() => {
   const { $, esc, api, paise, date, PLAN } = LD;
   const main = $('#main');

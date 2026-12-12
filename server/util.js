@@ -106,7 +106,7 @@ export function makePdf(title, lines) {
   let y = 780;
   let content = `BT /F2 17 Tf 56 ${y} Td (${safe(title)}) Tj ET\n`;
   y -= 18;
-  content += `BT /F1 9 Tf 56 ${y} Td (DEMO DOCUMENT - fictional parties and facts - The Lawyer's Diary by Creative4AI) Tj ET\n`;
+  content += `BT /F1 9 Tf 56 ${y} Td (DEMO DOCUMENT - fictional parties and facts - LawSap by Creative4AI) Tj ET\n`;
   y -= 30;
   for (const line of lines) {
     if (y < 60) break;

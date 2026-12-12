@@ -1,6 +1,6 @@
 {
-  "name": "The Lawyer's Diary",
-  "short_name": "Lawyer's Diary",
+  "name": "LawSap",
+  "short_name": "LawSap",
   "description": "Hearings, reminders and case files for the whole chamber, in one place.",
   "id": "/",
   "start_url": "/",

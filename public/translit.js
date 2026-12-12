@@ -1,4 +1,4 @@
-/* Hindi typing for The Lawyer's Diary: type Hindi in Roman letters and each word turns into
+/* Hindi typing for LawSap: type Hindi in Roman letters and each word turns into
    Devanagari when you press space or punctuation ("nyayalay" -> न्यायालय). Common court words come
    from a dictionary; other words follow phonetic rules (aa = ा, ee/ii = ी, oo/uu = ू, sh = श,
    Sh = ष, T/D/N = ट/ड/ण, M = ं, H = ः). Ctrl+Z undoes a conversion. */

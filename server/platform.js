@@ -129,7 +129,7 @@ async function chamberZip(res, tenantId, uploadBase, chamber) {
   const walk = (d, rel = '') => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory()
     ? (e.name === 'tmp' ? [] : walk(path.join(d, e.name), `${rel}${e.name}/`)) : [{ name: `files/${rel}${e.name}`, data: () => fs.readFileSync(path.join(d, e.name)) }])) : []);
   entries.push(...walk(dir));
-  entries.push({ name: 'README.txt', data: Buffer.from(`Export of ${chamber} from The Lawyer's Diary, ${new Date().toISOString()}.\n`
+  entries.push({ name: 'README.txt', data: Buffer.from(`Export of ${chamber} from LawSap, ${new Date().toISOString()}.\n`
     + 'data/*.json: every table of the chamber (passwords and AI keys are not included).\nfiles/: every uploaded or generated file, in folders by case number.\n') });
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="lawyers-diary-export-${todayIST()}.zip"`);
@@ -224,7 +224,7 @@ export function mountPlatform(app, d) {
     const months = Math.min(12, Math.max(1, Number(req.query.months) || 1));
     const amount = price(s, plan) * months;
     if (!s.upi_vpa) return res.json({ amount, qr: null, link: null });
-    const link = `upi://pay?pa=${encodeURIComponent(s.upi_vpa)}&pn=${encodeURIComponent(s.upi_name || 'Creative4AI')}&am=${amount}.00&cu=INR&tn=${encodeURIComponent(`Lawyers Diary ${plan} A${req.acct.id}`)}`;
+    const link = `upi://pay?pa=${encodeURIComponent(s.upi_vpa)}&pn=${encodeURIComponent(s.upi_name || 'Creative4AI')}&am=${amount}.00&cu=INR&tn=${encodeURIComponent(`LawSap ${plan} A${req.acct.id}`)}`;
     res.json({ amount, link, qr: await QRCode.toDataURL(link, { margin: 1, width: 260 }) });
   }));
 

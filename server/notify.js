@@ -1,5 +1,5 @@
 /**
- * Notifications and reminders - the heart of The Lawyer's Diary.
+ * Notifications and reminders - the heart of LawSap.
  *
  * notify() records one notification per person (in their language) and delivers
  * it on the channels they have: in-app always, push to their installed devices,
@@ -23,7 +23,7 @@ import webpush from 'web-push';
 import { pool } from './db.js';
 import { todayIST, addDays, istHour, daysBetween, weekday, fmtDate, PURPOSES, label } from './util.js';
 
-const APP = 'https://law.creative4ai.com';
+const APP = (process.env.APP_URL || 'https://law.creative4ai.com').replace(/\/$/, '');
 
 /* -------------------------------------------------------------- messages --- */
 const L = (lang, en, hi) => (lang === 'hi' ? hi : en);
@@ -106,8 +106,8 @@ export const M = {
   spotAssigned: (lang, title, by, due, brief, byMobile = false) => ({
     title: L(lang, `Spot photographs to take: ${title}`, `स्थल के फोटो लेने हैं: ${title}`),
     body: [L(lang, `Assigned by ${by}`, `${by} द्वारा सौंपा गया`), due ? L(lang, `by ${due}`, `${due} तक`) : null, brief].filter(Boolean).join(' · '),
-    sms: L(lang, `${by} has asked you to take spot photographs: ${title}${due ? ` (by ${due})` : ''}. Open The Lawyer's Diary${byMobile ? ' and sign in with this mobile number' : ', Detective'}.`,
-      `${by} ने आपसे स्थल के फोटो लेने को कहा है: ${title}${due ? ` (${due} तक)` : ''}। The Lawyer's Diary ${byMobile ? 'खोलें और इसी मोबाइल नंबर से साइन इन करें' : 'में डिटेक्टिव खोलें'}।`),
+    sms: L(lang, `${by} has asked you to take spot photographs: ${title}${due ? ` (by ${due})` : ''}. Open LawSap${byMobile ? ' and sign in with this mobile number' : ', Detective'}.`,
+      `${by} ने आपसे स्थल के फोटो लेने को कहा है: ${title}${due ? ` (${due} तक)` : ''}। LawSap ${byMobile ? 'खोलें और इसी मोबाइल नंबर से साइन इन करें' : 'में डिटेक्टिव खोलें'}।`),
   }),
   docShared: (lang, c, title) => ({
     title: L(lang, `New document — ${c.case_no}`, `नया दस्तावेज़ — ${c.case_no}`),
@@ -150,7 +150,7 @@ export const M = {
     body: [a.place, a.case_no ? `${L(lang, 'For', 'मुकदमा')}: ${a.case_no}` : null, `${L(lang, 'Entered by', 'दर्ज किया')}: ${by}`].filter(Boolean).join('\n'),
   }),
   test: (lang) => ({
-    title: "The Lawyer's Diary",
+    title: "LawSap",
     body: L(lang, 'Notifications are working on this device.', 'इस डिवाइस पर सूचनाएँ काम कर रही हैं।'),
   }),
 };
@@ -206,15 +206,19 @@ function mailBudget() {
 }
 
 async function sendEmail(u, m, link) {
-  const sink = process.env.DEMO_MAIL_SINK;
+  // demo: every email goes to the test inbox, rate-limited; real use: to the person's own address
+  const demo = process.env.DEMO_MODE !== 'off', sink = process.env.DEMO_MAIL_SINK;
+  const to = demo ? sink : u.email;
   const tx = mailer();
-  if (!tx || !sink) return { to: u.email, ok: false, note: 'email not configured' };
-  const subject = `[Demo → ${u.name}] ${m.title}`;
-  const text = `${m.title}\n\n${m.body || ''}\n\n${u.lang === 'hi' ? 'खोलें' : 'Open'}: ${APP}/${link || ''}\n\n— ${u.lang === 'hi' ? "The Lawyer's Diary (डेमो, काल्पनिक डेटा)" : "The Lawyer's Diary (demo, fictional data)"}`;
-  if (!mailBudget()) return { to: u.email, subject, text, ok: false, note: 'demo email limit reached' };
+  if (!tx || !to) return { to: u.email, ok: false, note: 'email not configured' };
+  const hi = u.lang === 'hi';
+  const subject = demo ? `[Demo → ${u.name}] ${m.title}` : `${m.title} — LawSap`;
+  const sign = demo ? (hi ? 'LawSap (डेमो, काल्पनिक डेटा)' : 'LawSap (demo, fictional data)') : 'LawSap';
+  const text = `${m.title}\n\n${m.body || ''}\n\n${hi ? 'खोलें' : 'Open'}: ${APP}/${link || ''}\n\n— ${sign}`;
+  if (demo && !mailBudget()) return { to: u.email, subject, text, ok: false, note: 'demo email limit reached' };
   try {
-    await tx.sendMail({ from: { name: "The Lawyer's Diary (demo)", address: process.env.SMTP_USER }, to: sink, subject, text });
-    return { to: u.email, deliveredTo: 'demo inbox', subject, text, ok: true };
+    await tx.sendMail({ from: { name: demo ? 'LawSap (demo)' : 'LawSap', address: process.env.SMTP_USER }, to, subject, text });
+    return { to: u.email, deliveredTo: demo ? 'demo inbox' : u.email, subject, text, ok: true };
   } catch (e) {
     console.warn('[diary] email failed:', e.message);
     return { to: u.email, subject, text, ok: false };

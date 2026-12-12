@@ -1,5 +1,5 @@
 /**
- * Demo data for The Lawyer's Diary. Everything here is FICTIONAL: every advocate,
+ * Demo data for LawSap. Everything here is FICTIONAL: every advocate,
  * clerk, client, party, opposing counsel and company name is invented. The people
  * have American names on purpose, so no one can mistake the demo for a real chamber
  * or a real case. Phone numbers start with 555, which no Indian mobile number does.

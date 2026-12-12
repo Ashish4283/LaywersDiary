@@ -1,4 +1,4 @@
-/* The Lawyer's Diary - account page */
+/* LawSap - account page */
 (() => {
   const { $, esc, api, inr, paise, date, PLAN } = LD;
   const main = $('#main');
@@ -58,7 +58,7 @@
       if (!confirm('Delete permanently? This cannot be undone.')) return;
       try {
         const x = await api('POST', '/api/platform/delete', { confirm: e.target.confirm.value, password: e.target.password.value });
-        main.innerHTML = `<h1>Deleted</h1><p>The chamber has been deleted${x.tables ? `: ${x.tables} tables and ${x.files} files destroyed` : ''}. Thank you for using The Lawyer's Diary.</p><p><a href="/home">Home</a></p>`;
+        main.innerHTML = `<h1>Deleted</h1><p>The chamber has been deleted${x.tables ? `: ${x.tables} tables and ${x.files} files destroyed` : ''}. Thank you for using LawSap.</p><p><a href="/home">Home</a></p>`;
         $('#nav').innerHTML = '<a href="/home">Home</a>';
       } catch (x) { $('#del-err').textContent = x.message; }
     };

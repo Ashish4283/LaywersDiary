@@ -1,5 +1,5 @@
 /**
- * The Lawyer's Diary - API (demo).
+ * LawSap - API (demo).
  *
  * Who sees what:
  *   senior / partner   the whole chamber; dashboard; reassign cases; run the demo controls
@@ -1651,7 +1651,7 @@ app.get('/api/spots/:id/originals.zip', auth(...SPOT_ROLES), pro2, wrap(async (r
   const where = x.c ? `${x.c.case_no}` : `Independent capture${x.s.ref_no ? ` (${x.s.ref_no})` : ''}`;
   const fmt = (iso) => (iso ? `${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium', hour12: false }).format(new Date(iso))} IST` : 'not recorded');
   const metadata = {
-    capture: { ...spotOut(x.s), case_no: x.c ? x.c.case_no : null }, prepared: new Date().toISOString(), prepared_by: req.user.name, app: "The Lawyer's Diary",
+    capture: { ...spotOut(x.s), case_no: x.c ? x.c.case_no : null }, prepared: new Date().toISOString(), prepared_by: req.user.name, app: "LawSap",
     photographs: photos.map((p) => ({ file: p.file_name, document_id: p.id, case_index_no: p.seq, title: p.title, ...p.meta })),
     report: report ? { file: report.file_name, sha256: report.sha256, sha1: reportBuf ? hashOf('sha1', reportBuf) : null, md5: reportBuf ? hashOf('md5', reportBuf) : null } : null,
   };
@@ -1659,7 +1659,7 @@ app.get('/api/spots/:id/originals.zip', auth(...SPOT_ROLES), pro2, wrap(async (r
   const sums = (alg, key) => [...photos.map((p) => `${p.meta[key] || hashOf(alg, fs.readFileSync(file(p)))}  ${p.file_name}`),
     ...(reportBuf ? [`${hashOf(alg, reportBuf)}  ${report.file_name}`] : []), `${hashOf(alg, metaBuf)}  METADATA.json`].join('\n') + '\n';
   const lines = [`HASH REPORT - ${where} - spot photographs of: ${x.s.title}`, 'Algorithms: SHA-256 (primary), SHA-1, MD5',
-    `Prepared: ${fmt(new Date().toISOString())} by ${req.user.name} with The Lawyer's Diary`, ''];
+    `Prepared: ${fmt(new Date().toISOString())} by ${req.user.name} with LawSap`, ''];
   for (const p of photos) {
     const m = p.meta;
     lines.push(`${p.file_name}${m.file && m.file.name ? `  (made by the camera as ${m.file.name})` : ''}`,

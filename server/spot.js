@@ -149,7 +149,7 @@ export async function spotReport({ set, photos, kase, by, law, art = {}, made = 
   if (set.present || arts.present) row('Persons present', 'present', set.present);
   row('Device', null, devices.join('; '));
   row('Photographs', null, `${photos.length}. Each is kept as the original file, unaltered, with its SHA-256, SHA-1 and MD5 values; the photographs in this report are those files, embedded unchanged.`);
-  row('Report made', null, `${IST(made)} by ${by}, with The Lawyer's Diary`);
+  row('Report made', null, `${IST(made)} by ${by}, with LawSap`);
   if (far.length) {
     need(16);
     para(`Check before filing: ${far.map((x) => `photograph ${x.n} was taken ${metres(x.d)} from the recorded location of the place`).join('; ')}.`, { size: 9, f: bold, color: rgb(0.7, 0.1, 0.1) });
@@ -382,7 +382,7 @@ export async function spotReport({ set, photos, kase, by, law, art = {}, made = 
       'I, ____________________ (Name), Son/daughter/spouse of ____________________ residing/employed at ______________________________ do hereby solemnly affirm and sincerely state and submit as follows:-',
       'I have produced electronic record/output of the digital record taken from the following device/digital record source (tick mark):-',
       `${tick(false)} Computer / Storage Media   ${tick(false)} DVR   ${tick(true)} Mobile   ${tick(false)} Flash Drive   ${tick(false)} CD/DVD   ${tick(false)} Server   ${tick(false)} Cloud   ${tick(false)} Other`,
-      `Other: ____________  Make & Model: ${camList || '____________'}  Color: ____________  Serial Number: ____________  IMEI/UIN/UID/MAC/Cloud ID ____________________ (as applicable) and any other relevant information, if any, about the device/digital record: ${photos.length} photograph(s) of ${set.title} taken on ${times.length ? IST(times[0]).replace(/ IST$/, '') : '________'} with the phone's camera through The Lawyer's Diary app, as described in the enclosed spot evidence report; the SHA-1 and MD5 values of each file are also given in the enclosed hash report (specify).`,
+      `Other: ____________  Make & Model: ${camList || '____________'}  Color: ____________  Serial Number: ____________  IMEI/UIN/UID/MAC/Cloud ID ____________________ (as applicable) and any other relevant information, if any, about the device/digital record: ${photos.length} photograph(s) of ${set.title} taken on ${times.length ? IST(times[0]).replace(/ IST$/, '') : '________'} with the phone's camera through LawSap app, as described in the enclosed spot evidence report; the SHA-1 and MD5 values of each file are also given in the enclosed hash report (specify).`,
       'The digital device or the digital record source was under the lawful control for regularly creating, storing or processing information for the purposes of carrying out regular activities and during this period, the computer or the communication device was working properly and the relevant information was regularly fed into the computer during the ordinary course of business. If the computer/digital device at any point of time was not working properly or out of operation, then it has not affected the electronic/digital record or its accuracy.',
       `The digital device or the source of the digital record is:-  ${tick(false)} Owned   ${tick(false)} Maintained   ${tick(false)} Managed   ${tick(false)} Operated by me (select as applicable).`,
       'I state that the HASH value/s of the electronic/digital record/s is:',

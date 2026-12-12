@@ -1,4 +1,4 @@
-/* The Lawyer's Diary - microphone audio for the private speech recogniser: 16-bit PCM in quarter-second chunks. */
+/* LawSap - microphone audio for the private speech recogniser: 16-bit PCM in quarter-second chunks. */
 class PcmChunks extends AudioWorkletProcessor {
   constructor() {
     super();

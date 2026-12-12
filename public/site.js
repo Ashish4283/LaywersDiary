@@ -1,4 +1,4 @@
-/* The Lawyer's Diary - public pages: small shared helpers */
+/* LawSap - public pages: small shared helpers */
 window.LD = (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

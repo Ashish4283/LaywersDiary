@@ -1,4 +1,4 @@
-/* The Lawyer's Diary - public pages: home, register, account, admin */
+/* LawSap - public pages: home, register, account, admin */
 :root { --navy: #14254a; --navy2: #1d3466; --gold: #c9a227; --ink: #1c2333; --muted: #5c6577; --line: #e4dfd2; --paper: #f6f3ec; --card: #fff;
   --ok: #15803d; --ok-bg: #e7f6ec; --warn: #b45309; --warn-bg: #fdf3e2; --bad: #b91c1c; --bad-bg: #fdecec; --r: 14px; }
 * { box-sizing: border-box; }

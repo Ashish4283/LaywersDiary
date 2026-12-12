@@ -156,8 +156,8 @@ export function mountServices(app, d) {
     await notify([p.id], (lng) => ({
       title: lng === 'hi' ? `नया कार्य: ${label('hi')} — ${j.title}` : `New job: ${label('en')} — ${j.title}`,
       body: [lng === 'hi' ? `${u.name} द्वारा सौंपा गया` : `Assigned by ${u.name}`, j.due_date ? (lng === 'hi' ? `${j.due_date} तक` : `by ${j.due_date}`) : null, j.brief].filter(Boolean).join(' · '),
-      sms: lng === 'hi' ? `${u.name} ने आपको कार्य सौंपा है: ${label('hi')} — ${j.title}। The Lawyer's Diary खोलें और इसी मोबाइल नंबर से साइन इन करें।`
-        : `${u.name} has given you a job: ${label('en')} — ${j.title}. Open The Lawyer's Diary and sign in with this mobile number.`,
+      sms: lng === 'hi' ? `${u.name} ने आपको कार्य सौंपा है: ${label('hi')} — ${j.title}। LawSap खोलें और इसी मोबाइल नंबर से साइन इन करें।`
+        : `${u.name} has given you a job: ${label('en')} — ${j.title}. Open LawSap and sign in with this mobile number.`,
     }), { kind: 'assigned', link: `#/outsource/svc/${j.id}` });
   }
 

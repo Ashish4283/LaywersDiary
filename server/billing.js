@@ -248,7 +248,7 @@ export function mountBilling(app, d) {
     await audit(req.user.id, 'bill.invoice', no, a.type === 'case' ? a.id : null);
     if (a.client_id) {
       await notify([a.client_id], (lng) => ({ title: lng === 'hi' ? `नया बिल ${no}` : `New invoice ${no}`, body: a.title,
-        sms: lng === 'hi' ? `आपका बिल ${no} The Lawyer's Diary में देखें।` : `Your invoice ${no} is in The Lawyer's Diary.` }), { kind: 'billing', link: '#/accounts' });
+        sms: lng === 'hi' ? `आपका बिल ${no} LawSap में देखें।` : `Your invoice ${no} is in LawSap.` }), { kind: 'billing', link: '#/accounts' });
     }
     res.json({ ok: true, id, no });
   }));
@@ -551,6 +551,6 @@ async function billPdf(s, { title, no, date, a, ls, total, payment, balance, qr,
   }
   y = 70;
   // no GST line: legal services by an advocate are exempt for individuals and small businesses, and under reverse charge (paid by the client) for the rest
-  text("Computer-made document from The Lawyer's Diary; no signature needed.", M, 8, font, GREY);
+  text("Computer-made document from LawSap; no signature needed.", M, 8, font, GREY);
   return doc.save();
 }

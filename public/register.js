@@ -1,4 +1,4 @@
-/* The Lawyer's Diary - register page */
+/* LawSap - register page */
 (async () => {
   const { $, esc, api, inr, PLAN } = LD;
   const info = await api('GET', '/api/platform/info');

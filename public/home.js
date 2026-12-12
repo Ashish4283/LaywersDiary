@@ -1,4 +1,4 @@
-/* The Lawyer's Diary - home page */
+/* LawSap - home page */
 (async () => {
   const { $, esc, api, inr, PLAN } = LD;
   try {

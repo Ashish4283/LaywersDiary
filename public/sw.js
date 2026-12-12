@@ -1,6 +1,6 @@
-/* The Lawyer's Diary - service worker: offline app shell and push notifications.
+/* LawSap - service worker: offline app shell and push notifications.
    Case data (/api/) is never cached on the device. */
-const CACHE = 'ld-shell-v50';
+const CACHE = 'ld-shell-v51';
 const SHELL = ['/', '/styles.css?v=28', '/theme.js?v=28', '/i18n.js?v=28', '/app.js?v=28', '/translit.js?v=28', '/pcm-worklet.js?v=28', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || "The Lawyer's Diary", {
+  e.waitUntil(self.registration.showNotification(d.title || "LawSap", {
     body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/badge-96.png', data: { url: d.url || '/' },
   }));
 });

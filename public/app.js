@@ -1,4 +1,4 @@
-/* The Lawyer's Diary - web app (no build step). Talks to /api; all text via i18n.js. */
+/* LawSap - web app (no build step). Talks to /api; all text via i18n.js. */
 (() => {
   'use strict';
   const I = window.I18N;
@@ -2022,7 +2022,7 @@
           certifier: m.by || '',
           position: { en: 'the person who photographed the original document with the device described below and saved the copy in the chamber\'s document system' },
           record: { en: `a PDF copy of "${d.title}" (${d.pages || 1} page${d.pages > 1 ? 's' : ''}), made from photographs of the original, with SHA-256 fingerprint ${d.sha256}` },
-          device: { en: `${m.device || 'a mobile phone'}; the photographs were taken on ${at}${Number.isFinite(p0.lat) ? ` at ${p0.lat.toFixed(5)}, ${p0.lng.toFixed(5)}` : ''} and converted into the PDF by The Lawyer's Diary` },
+          device: { en: `${m.device || 'a mobile phone'}; the photographs were taken on ${at}${Number.isFinite(p0.lat) ? ` at ${p0.lat.toFixed(5)}, ${p0.lng.toFixed(5)}` : ''} and converted into the PDF by LawSap` },
           period: { en: at ? `the day the photographs were taken (${at})` : '' },
         } });
       };

@@ -65,7 +65,7 @@ async function fail(r) {
 async function call(cfg, key, path, body) {
   const anth = PROVIDERS[cfg.provider].native === 'anthropic';
   const headers = anth ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { Authorization: `Bearer ${key}` };
-  if (cfg.provider === 'openrouter') Object.assign(headers, { 'HTTP-Referer': 'https://law.creative4ai.com', 'X-Title': "The Lawyer's Diary" });
+  if (cfg.provider === 'openrouter') Object.assign(headers, { 'HTTP-Referer': 'https://law.creative4ai.com', 'X-Title': "LawSap" });
   if (body) headers['Content-Type'] = 'application/json';
   const r = await fetch(`${baseOf(cfg)}${path}`, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined,
     redirect: 'error', signal: AbortSignal.timeout(body ? 120_000 : 20_000) });
