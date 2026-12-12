@@ -35,7 +35,7 @@ const GRACE_DAYS = Number(process.env.GRACE_DAYS || 3);
 const ACCT = 'ld_acct', TEN = 'ld_t';
 // prices and tax wording start from the country's defaults; the administrator changes them in /admin
 const REGION_DEFAULTS = {
-  india: { price_pro: '999', price_pro2: '1499', price_pro3: '1999', currency: 'INR', gst_note: 'Prices are per chamber per month, in rupees, exclusive of GST.' },
+  india: { price_pro: '999', price_pro2: '1499', price_pro3: '2499', currency: 'INR', gst_note: 'Prices are per chamber per month, in rupees, exclusive of GST.' },
   us: { price_pro: '29', price_pro2: '49', price_pro3: '79', currency: 'USD', gst_note: 'Prices are per firm per month, in US dollars. Sales tax is added where it applies.' },
   uk: { price_pro: '25', price_pro2: '39', price_pro3: '65', currency: 'GBP', gst_note: 'Prices are per firm per month, in pounds sterling, exclusive of VAT.' },
 };
@@ -94,7 +94,41 @@ const TABLES = [
   "ALTER TABLE tenants ADD COLUMN IF NOT EXISTS mail_local VARCHAR(60) DEFAULT NULL",
   "ALTER TABLE tenants ADD UNIQUE INDEX IF NOT EXISTS uq_mail_local (mail_local)",
   "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS head_type VARCHAR(12) NOT NULL DEFAULT 'advocate'",
+  // every AI call of every chamber: who, which case, which model, tokens and what it cost LawSap (source 'included')
+  // or nothing (source 'own': the chamber's own key, recorded for the chamber's own report)
+  `CREATE TABLE IF NOT EXISTS ai_spend (
+    id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL, user_id INT NOT NULL, user_name VARCHAR(120) DEFAULT NULL, case_id INT DEFAULT NULL,
+    kind VARCHAR(12) NOT NULL, source VARCHAR(10) NOT NULL, model VARCHAR(120) NOT NULL,
+    tokens_in INT NOT NULL DEFAULT 0, tokens_out INT NOT NULL DEFAULT 0, cost_micro BIGINT NOT NULL DEFAULT 0,
+    month CHAR(7) NOT NULL, day DATE NOT NULL, at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX ix_tm (tenant_id, month), INDEX ix_month (month)
+  ) ${T}`,
 ];
+
+/* ------------------------------------------------------------ AI usage --- */
+export async function recordAiSpend(x) {
+  const day = todayIST();
+  await ppool.query(`INSERT INTO ai_spend (tenant_id, user_id, user_name, case_id, kind, source, model, tokens_in, tokens_out, cost_micro, month, day)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [x.tenant, x.user_id, x.user_name || null, x.case_id || null, x.kind, x.source, String(x.model).slice(0, 120),
+    x.input || 0, x.output || 0, x.cost || 0, day.slice(0, 7), day]);
+}
+/** included tokens used this month by the chamber, and today by this person */
+export async function aiIncludedUsed(tenant, userId) {
+  const day = todayIST();
+  const [[r]] = await ppool.query(`SELECT COALESCE(SUM(tokens_in + tokens_out), 0) month_used,
+    COALESCE(SUM(CASE WHEN user_id = ? AND day = ? THEN tokens_in + tokens_out END), 0) day_used
+    FROM ai_spend WHERE tenant_id = ? AND month = ? AND source = 'included'`, [userId, day, tenant, day.slice(0, 7)]);
+  return { month: Number(r.month_used), day: Number(r.day_used) };
+}
+/** the chamber's own report: this month, by person and by source */
+export async function aiReport(tenant) {
+  const month = todayIST().slice(0, 7);
+  const [people] = await ppool.query(`SELECT user_id, MAX(user_name) name, source, COUNT(*) uses, SUM(tokens_in + tokens_out) tokens
+    FROM ai_spend WHERE tenant_id = ? AND month = ? GROUP BY user_id, source ORDER BY tokens DESC`, [tenant, month]);
+  const [recent] = await ppool.query(`SELECT user_id, user_name, case_id, kind, source, model, tokens_in, tokens_out, at FROM ai_spend
+    WHERE tenant_id = ? ORDER BY id DESC LIMIT 30`, [tenant]);
+  return { month, people, recent };
+}
 // the head of chamber need not be an advocate; only an advocate gives an enrolment number and Bar Council
 export const HEAD_TYPES = ['advocate', 'consultant', 'manager'];
 const HEAD_TITLE = { advocate: 'Head of chamber', consultant: 'Head of chamber (legal consultant)', manager: 'Chamber manager' };
@@ -345,6 +379,18 @@ export function mountPlatform(app, d) {
       FROM accounts WHERE is_admin = 0 ORDER BY status = 'deleted', created_at DESC LIMIT 1000`);
     const [payments] = await ppool.query(`SELECT p.*, a.chamber, a.email FROM payments p JOIN accounts a ON a.id = p.account_id ORDER BY p.status = 'submitted' DESC, p.id DESC LIMIT 1000`);
     res.json({ accounts, payments, settings: await psettings() });
+  }));
+  // what AI costs LawSap, against what chambers paid, month by month and chamber by chamber
+  app.get('/api/platform/admin/ai', acctAuth(true), wrap(async (req, res) => {
+    const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : todayIST().slice(0, 7);
+    const [chambers] = await ppool.query(`SELECT s.tenant_id, a.chamber, a.plan, SUM(s.source = 'included') uses, SUM(s.source = 'own') own_uses,
+      SUM(CASE WHEN s.source = 'included' THEN s.tokens_in + s.tokens_out ELSE 0 END) tokens, SUM(s.cost_micro) cost_micro
+      FROM ai_spend s LEFT JOIN accounts a ON a.tenant_id = s.tenant_id WHERE s.month = ? GROUP BY s.tenant_id, a.chamber, a.plan ORDER BY cost_micro DESC`, [month]);
+    const [months] = await ppool.query(`SELECT month, SUM(cost_micro) cost_micro, SUM(CASE WHEN source = 'included' THEN tokens_in + tokens_out ELSE 0 END) tokens
+      FROM ai_spend GROUP BY month ORDER BY month DESC LIMIT 12`);
+    const [revenue] = await ppool.query(`SELECT DATE_FORMAT(decided_at, '%Y-%m') month, SUM(amount) amount FROM payments WHERE status = 'verified' GROUP BY month ORDER BY month DESC LIMIT 12`);
+    res.json({ month, chambers, months, revenue, allowance: Number(process.env.LAWSAP_AI_MONTH_TOKENS) || 500_000, keySet: Boolean(process.env.LAWSAP_AI_KEY),
+      model: process.env.LAWSAP_AI_MODEL || 'claude-sonnet-5-5' });
   }));
   app.put('/api/platform/admin/settings', acctAuth(true), wrap(async (req, res) => {
     for (const k of Object.keys(DEFAULTS)) {

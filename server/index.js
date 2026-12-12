@@ -17,13 +17,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import multer from 'multer';
 import { pool, ensureSchema, audit, getSettings, setSetting, PLATFORM, tenantCtx, tenantPool, inTenant } from './db.js';
-import { mountPlatform, ensurePlatform, subscription, tenantCookie, readTenant, loginTenant, emailTaken, addLogin, activeTenants, tenantUploads, ppool, syncMailAliases } from './platform.js';
+import { mountPlatform, ensurePlatform, subscription, tenantCookie, readTenant, loginTenant, emailTaken, addLogin, activeTenants, tenantUploads, ppool, syncMailAliases, recordAiSpend, aiIncludedUsed, aiReport } from './platform.js';
 import * as lib from './library.js';
 import { buildPdf, enqueue, sha256, ocrAvailable, queueLength } from './scan.js';
 import { paperBook, stampedCopy, markText, mergeable } from './bundle.js';
 import { spotReport, writeZip } from './spot.js';
 import { photoInfo } from './exif.js';
-import { PROVIDERS, sealKey, openKey, checkBase, listModels, complete } from './ai.js';
+import { PROVIDERS, sealKey, openKey, checkBase, listModels, complete, INCLUDED, includedKey, includedCfg, costMicro } from './ai.js';
 import { mountBilling } from './billing.js';
 import { mountLegal } from './legal.js';
 import { mountServices } from './services.js';
@@ -1866,6 +1866,14 @@ mountMailout(app, { pool, auth, wrap, bad, str, audit, loadCase, docAccess, getS
 
 /* -------------------------------------------------------- AI for drafting --- */
 // Each advocate's own AI provider and key (Pro 3). The key goes in once and is never sent back to anyone.
+const curTenant = () => (tenantCtx.getStore() || {}).tenant || null;
+// the AI included in Pro 3 (LawSap's key): only on the live portals, only when the key is installed
+const includedOn = () => Boolean(PLATFORM && includedKey() && curTenant());
+async function includedState(u) {
+  if (!includedOn()) return { on: false };
+  const used = await aiIncludedUsed(curTenant(), u.id);
+  return { on: true, model: INCLUDED.model, month_limit: INCLUDED.monthTokens, month_used: used.month, day_limit: INCLUDED.dayTokens, day_used: used.day };
+}
 const aiOut = (r) => ({ provider: r ? r.provider : null, base_url: r ? r.base_url : null, model: r ? r.model : null, hasKey: Boolean(r && r.key_sealed),
   accepted: Boolean(r && r.accepted_at), providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.name, model: p.model })) });
 const aiRow = async (u) => (await pool.query('SELECT * FROM ai_settings WHERE user_id = ?', [u.id]))[0][0] || null;
@@ -1899,7 +1907,18 @@ async function aiDemoGate(req, res, kind) {
   await pool.query('INSERT INTO ai_usage (user_id, ip, device, kind, day) VALUES (?, ?, ?, ?, ?)', [req.user.id, req.ip, dev, kind, day]);
   return true;
 }
-app.get('/api/ai', auth(...STAFF), wrap(async (req, res) => res.json(aiOut(await aiRow(req.user)))));
+app.get('/api/ai', auth(...STAFF), wrap(async (req, res) => {
+  const out = aiOut(await aiRow(req.user));
+  out.included = atLeast((await getSettings()).plan, 'pro3') ? await includedState(req.user) : { on: false };
+  res.json(out);
+}));
+// the chamber's AI use this month, by person (leads see everyone, others only themselves)
+app.get('/api/ai/usage', auth(...STAFF), pro3, wrap(async (req, res) => {
+  if (!PLATFORM || !curTenant()) return res.json({ month: todayIST().slice(0, 7), people: [], recent: [], included: { on: false } });
+  const r = await aiReport(curTenant());
+  if (!LEADS.includes(req.user.role)) { r.people = r.people.filter((x) => x.user_id === req.user.id); r.recent = r.recent.filter((x) => x.user_id === req.user.id); }
+  res.json({ ...r, included: await includedState(req.user) });
+}));
 app.post('/api/ai/test', auth(...STAFF), pro3, wrap(async (req, res) => {
   if (limited(`ai-test:${req.user.id}`, 30, 60 * 60_000)) return bad(res, 'tooMany', 429);
   if (!(await aiDemoGate(req, res, 'test'))) return;
@@ -1934,10 +1953,19 @@ app.post('/api/ai/draft', auth(...STAFF), pro3, wrap(async (req, res) => {
   const u = req.user, b = req.body || {};
   if (limited(`ai:${u.id}`, 60, 60 * 60_000)) return bad(res, 'tooMany', 429);
   if (!(await aiDemoGate(req, res, 'draft'))) return;
+  // the chamber's own key when one is set; otherwise the allowance included in Pro 3
   const row = await aiRow(u);
-  if (!row || !row.key_sealed || !row.accepted_at) return bad(res, 'aiNotSet');
-  const key = openKey(row.key_sealed);
-  if (!key) return bad(res, 'aiNoKey');
+  let cfg, key, source;
+  if (row && row.key_sealed && row.accepted_at) {
+    key = openKey(row.key_sealed);
+    if (!key) return bad(res, 'aiNoKey');
+    cfg = { provider: row.provider, base_url: row.base_url, model: row.model }; source = 'own';
+  } else if (includedOn()) {
+    const used = await aiIncludedUsed(curTenant(), u.id);
+    if (used.month >= INCLUDED.monthTokens) return bad(res, 'aiMonthUsed', 429);
+    if (used.day >= INCLUDED.dayTokens) return bad(res, 'aiDayUsed', 429);
+    cfg = includedCfg(); key = includedKey(); source = 'included';
+  } else return bad(res, 'aiNotSet');
   const c = await loadCase(u, b.case_id);
   if (!c) return bad(res, 'notFound', 404);
   const action = b.action === 'rewrite' ? 'rewrite' : 'write';
@@ -1952,9 +1980,14 @@ app.post('/api/ai/draft', auth(...STAFF), pro3, wrap(async (req, res) => {
     action === 'rewrite' ? `Rewrite this part of the draft${instruction ? ` (${instruction})` : ' in better, formal court language, keeping every fact'}:\n${fence(selected)}`
       : `Write the following, to go into the draft: ${instruction}`].filter(Boolean).join('\n\n');
   try {
-    const text = await complete({ provider: row.provider, base_url: row.base_url, model: row.model }, key, AI_SYSTEM(lang), user);
-    await audit(u.id, 'ai.draft', `${PROVIDERS[row.provider].name} ${row.model}`, c.id);
-    res.json({ ok: true, text: text.replace(/\*\*|__/g, '').replace(/^#+\s*/gm, ''), provider: PROVIDERS[row.provider].name, model: row.model });
+    const { text, usage } = await complete(cfg, key, AI_SYSTEM(lang), user);
+    const pname = source === 'included' ? 'Claude (included in Pro 3)' : PROVIDERS[cfg.provider].name;
+    await audit(u.id, 'ai.draft', `${pname} ${cfg.model} ${usage.input + usage.output} tokens`, c.id);
+    if (PLATFORM && curTenant()) {
+      await recordAiSpend({ tenant: curTenant(), user_id: u.id, user_name: u.name, case_id: c.id, kind: action, source, model: cfg.model,
+        input: usage.input, output: usage.output, cost: source === 'included' ? costMicro(cfg.model, usage) : 0 }).catch((e) => console.warn('[diary] ai spend:', e.message));
+    }
+    res.json({ ok: true, text: text.replace(/\*\*/g, '').replace(/__([^_\s](?:[^_]*[^_\s])?)__/g, '$1').replace(/^#+\s*/gm, ''), provider: pname, model: cfg.model, tokens: usage.input + usage.output, source });
   } catch (e) { aiErr(res, e); }
 }));
 

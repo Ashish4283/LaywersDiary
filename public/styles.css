@@ -1552,3 +1552,10 @@ table.sheet-t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .mail-body { white-space: pre-wrap; font: inherit; font-size: .88rem; background: var(--soft, #f3f5f9); padding: 8px 10px; border-radius: 8px; }
 .mail-log .mail-to, .mail-log .mail-att { flex-direction: row; }
 .mail-log .mail-chip { display: inline-block; width: auto; flex: none; }
+/* Claude included in Pro 3: the allowance and its meter */
+.ai-incl { border: 1px solid var(--line, #e2e8f0); border-radius: 10px; padding: 10px 12px; margin: 4px 0 12px; background: rgba(201, 162, 39, .06); }
+.ai-incl h4 { margin: 0 0 6px; }
+.ai-meter { height: 8px; border-radius: 6px; background: #e2e8f0; overflow: hidden; margin: 2px 0 6px; }
+.ai-meter i { display: block; height: 100%; background: linear-gradient(90deg, #14254a, #c9a227); }
+.ai-usage { margin: 4px 0 12px; padding-left: 18px; font-size: 13px; }
+.tiny { font-size: 11px; }

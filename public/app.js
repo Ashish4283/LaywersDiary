@@ -4824,8 +4824,16 @@
     const a = await api('GET', '/api/ai');
     const prov = a.provider || 'groq';
     const defModel = (p) => (a.providers.find((x) => x.id === p) || {}).model || '';
-    el.innerHTML = `${head(a.hasKey && a.accepted ? chip(t('ai.ready'), 'green') : chip(t('ai.notSet'), 'slate'))}
-      <p class="small muted">${t('ai.intro')}</p>
+    const inc = a.included || { on: false }, own = a.hasKey && a.accepted;
+    const num = (n) => Number(n || 0).toLocaleString(loc());
+    const bar = (u, l) => `<div class="ai-meter"><i style="width:${Math.min(100, Math.round((100 * u) / (l || 1)))}%"></i></div>`;
+    const incl = `<section class="ai-incl"><h4>✦ ${t('ai.inclH')}</h4>${inc.on ? `<p class="small">${t('ai.inclOn', { m: esc(inc.model) })}</p>
+        <p class="small">${t('ai.inclMonth', { u: num(inc.month_used), l: num(inc.month_limit) })}</p>${bar(inc.month_used, inc.month_limit)}
+        <p class="small muted">${t('ai.inclDay', { u: num(inc.day_used), l: num(inc.day_limit) })}</p>${own ? `<p class="small muted">${t('ai.inclOwn')}</p>` : ''}`
+      : `<p class="small muted">${t('ai.inclOff')}</p>`}<p class="tiny muted">${t('ai.brand')}</p></section>
+      <div id="ai-usage"></div><h4>${t('ai.ownH')}</h4>`;
+    el.innerHTML = `${head(own || inc.on ? chip(t('ai.ready'), 'green') : chip(t('ai.notSet'), 'slate'))}
+      ${incl}<p class="small muted">${t('ai.intro')}</p>
       <form class="form" id="f-ai" autocomplete="off">
         <div class="two"><label>${t('ai.provider')}<select name="provider">${a.providers.map((p) => `<option value="${p.id}" ${p.id === prov ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
           <label class="ai-base" ${prov === 'other' ? '' : 'hidden'}>${t('ai.base')}<input name="base_url" value="${esc(a.base_url || '')}" placeholder="https://example.com/v1" spellcheck="false"></label></div>
@@ -4838,6 +4846,12 @@
         ${S.me.demo ? `<p class="small warn-txt">${icon('alert')}${t('ai.demoNote')}</p>` : ''}
         <div class="row-end">${a.hasKey ? `<button type="button" class="btn sm ghost" id="ai-remove">${t('ai.remove')}</button>` : ''}<button class="btn sm primary">${t('a.save')}</button></div>
       </form>`;
+    api('GET', '/api/ai/usage').then((u) => {
+      const box = $('#ai-usage', el);
+      if (!box || !inc.on) return;
+      box.innerHTML = `<h4>${t('ai.usageH')}</h4>${u.people.length ? `<ul class="ai-usage">${u.people.map((x) => `<li><b>${esc(x.name || '')}</b> · ${num(x.uses)} ${t('ai.uses')} · ${num(x.tokens)} ${t('ai.tok')} <span class="muted">(${t(x.source === 'own' ? 'ai.srcOwn' : 'ai.srcIncl')})</span></li>`).join('')}</ul>`
+        : `<p class="small muted">${t('ai.usageNone')}</p>`}`;
+    }).catch(() => {});
     const f = $('#f-ai', el), msg = $('#ai-msg', el);
     const say = (text, ok) => { msg.className = `small ${ok ? 'ok-txt' : 'warn-txt'}`; msg.textContent = text; };
     const body = () => ({ provider: f.provider.value, key: f.key.value.trim() || undefined, base_url: f.base_url.value.trim() || undefined, model: f.model.value || undefined });

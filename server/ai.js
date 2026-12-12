@@ -47,7 +47,9 @@ export async function checkBase(url) {
   } catch { return 'aiBadUrl'; }
   return null;
 }
-const baseOf = (cfg) => String(cfg.provider === 'other' ? cfg.base_url : PROVIDERS[cfg.provider].base).replace(/\/+$/, '');
+// LAWSAP_AI_BASE: tests only, to point the included AI at a fake server instead of Anthropic
+const baseOf = (cfg) => String(cfg.included && process.env.LAWSAP_AI_BASE ? process.env.LAWSAP_AI_BASE
+  : cfg.provider === 'other' ? cfg.base_url : PROVIDERS[cfg.provider].base).replace(/\/+$/, '');
 
 /** The provider's own words when it refuses, so the advocate sees "no credit left" rather than "failed". */
 async function fail(r) {
@@ -80,14 +82,39 @@ export async function listModels(cfg, key) {
   return [...new Set((j.data || j.models || []).map((m) => String(m.id || m.name || '').replace(/^models\//, '')).filter((id) => id && !skip.test(id)))].sort().slice(0, 400);
 }
 
-/** One reply from the model: system instructions + the advocate's request. Returns plain text. */
+/* ------------------------------------------------ AI included in Pro 3 --- */
+// LawSap's own Anthropic key (LAWSAP_AI_KEY in the portal's env file, never in git). With it, a Pro 3 chamber can draft with
+// Claude the moment its payment is verified, with no key of its own, up to a monthly allowance of tokens.
+// Prices are Anthropic's list prices in US dollars per million tokens (input, output), checked 2026-11-03.
+export const PRICES = { 'claude-haiku-5-5': [0.10, 0.50], 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20] };
+export const INCLUDED = {
+  model: process.env.LAWSAP_AI_MODEL || 'claude-sonnet-5-5',
+  monthTokens: Number(process.env.LAWSAP_AI_MONTH_TOKENS) || 500_000, // per chamber per calendar month
+  dayTokens: Number(process.env.LAWSAP_AI_DAY_TOKENS) || 100_000, // per person per day, so one person cannot use the month up
+};
+export const includedKey = () => process.env.LAWSAP_AI_KEY || '';
+export const includedCfg = () => ({ provider: 'anthropic', base_url: null, model: INCLUDED.model, included: true });
+/** what a call cost, in millionths of a US dollar (0 when the price is not known, e.g. the chamber's own key) */
+export function costMicro(model, u) {
+  const p = PRICES[model];
+  if (!p || !u) return 0;
+  return Math.round((u.input || 0) * p[0] + (u.output || 0) * p[1]);
+}
+
+/** One reply from the model: system instructions + the advocate's request. Returns { text, usage: { input, output } }. */
 export async function complete(cfg, key, system, user, maxTokens = 2500) {
   if (PROVIDERS[cfg.provider].native === 'anthropic') {
-    const j = await call(cfg, key, '/messages', { model: cfg.model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] });
-    return (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+    const body = { model: cfg.model, max_tokens: cfg.included ? 8000 : maxTokens, system, messages: [{ role: 'user', content: user }] };
+    // included allowance: keep thinking short, so the allowance goes on drafts
+    if (cfg.included) body.output_config = { effort: 'low' };
+    const j = await call(cfg, key, '/messages', body);
+    const u = j.usage || {};
+    return { text: (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim(),
+      usage: { input: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), output: u.output_tokens || 0 } };
   }
   const j = await call(cfg, key, '/chat/completions', { model: cfg.model, max_tokens: maxTokens, temperature: 0.3,
     messages: [{ role: 'system', content: system }, { role: 'user', content: user }] });
   const m = j.choices?.[0]?.message || {};
-  return String(Array.isArray(m.content) ? m.content.map((p) => p.text || '').join('') : m.content || '').trim();
+  return { text: String(Array.isArray(m.content) ? m.content.map((p) => p.text || '').join('') : m.content || '').trim(),
+    usage: { input: j.usage?.prompt_tokens || 0, output: j.usage?.completion_tokens || 0 } };
 }

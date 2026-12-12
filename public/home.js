@@ -15,7 +15,7 @@
       const d = PLAN[p.id];
       return `<div class="card plan ${p.id === 'pro2' ? 'best' : ''}" data-badge="Most chosen"><h3>${esc(d.name)}</h3><p>${esc(d.tag)}</p>
         <div class="price">${inr(p.price)}<small> / month</small></div>
-        <ul>${d.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+        <ul>${d.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>${d.note ? `<p class="tiny muted">${esc(d.note)}</p>` : ''}
         ${open ? `<a class="btn ${p.id === 'pro2' ? 'gold' : 'primary'}" href="/register?plan=${p.id}">Choose ${esc(d.name)}</a>` : '<span class="btn disabled">Opening soon</span>'}</div>`;
     }).join('');
     $('#gst').textContent = info.gst_note || '';
