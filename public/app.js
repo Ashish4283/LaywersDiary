@@ -238,7 +238,7 @@
     if (role === 'detective') return [['detective', '#/outsource', 'search', 'nav.detective'], ['alerts', '#/alerts', 'bell', 'nav.alerts'], ['me', '#/me', 'user', 'nav.me']];
     if (role === 'client') return [['my', '#/my', 'home', 'nav.mycases'], ['calendar', '#/calendar', 'calendar', 'nav.hearings'],
       ...(S.me && S.me.jobs ? [['detective', '#/outsource', 'search', 'nav.detective']] : []), ['accounts', '#/accounts', 'wallet', 'nav.myaccounts'], ['alerts', '#/alerts', 'bell', 'nav.alerts'], ['me', '#/me', 'shield', 'nav.mydata']];
-    const n = [['calendar', '#/calendar', 'calendar', 'nav.calendar'], ['cases', '#/cases', 'cases', 'nav.cases'], ...(feat('drafting') ? [['drafts', '#/drafts', 'draft', 'nav.drafts']] : []),
+    const n = [['calendar', '#/calendar', 'calendar', 'nav.calendar'], ['cases', '#/cases', 'cases', 'nav.cases'], ...(feat('drafting') || REG().id !== 'india' ? [['drafts', '#/drafts', 'draft', 'nav.drafts']] : []),
       ['detective', '#/outsource', 'search', 'nav.detective'], ...(S.me && S.me.user.billing ? [['accounts', '#/accounts', 'wallet', 'nav.accounts']] : []),
       ['alerts', '#/alerts', 'bell', 'nav.alerts'], ['me', '#/me', 'user', 'nav.me']];
     return ['senior', 'partner'].includes(role) ? [['dashboard', '#/dashboard', 'dashboard', 'nav.dashboard'], ...n] : n;
@@ -1502,6 +1502,40 @@
   const draftItem = (d) => `<li><a href="#/draft/${d.id}"><span class="dl-ic">${icon('draft')}</span>
       <span><b>${esc(d.title)}</b><small>${esc(d.case_no)} · ${d.lang === 'hi' ? 'हिंदी' : 'English'} · ${esc(d.updated_by_name || '')} · ${ago(d.updated_at)}</small></span></a></li>`;
 
+  /* United States / United Kingdom: that country's templates make a first draft from the case; then the usual editor, checks and approval */
+  async function renderIntlDrafts(v) {
+    v.innerHTML = `<div class="loading">${t('loading')}</div>`;
+    const [tp, saved] = await Promise.all([api('GET', '/api/intl-templates'), api('GET', '/api/drafts')]);
+    const cats = [...new Set(tp.templates.map((x) => x.cat))];
+    const stChip = (d) => (d.status === 'approved' ? chip(t('chk.approved'), 'ok') : d.status === 'checked' ? chip(t('chk.checked'), 'blue') : '');
+    v.innerHTML = `<div class="desk"><section class="desk-head"><div class="dh-text"><h2>${t('desk.title')}</h2><p>${esc(t('intl.sub'))}</p></div></section>
+      <div class="desk-grid"><section class="card desk-start"><header><h3>${icon('draft')}${t('desk.start')}</h3><small class="muted">${t('desk.nTpl', { n: tp.templates.length })}</small></header>
+        <div class="tpl-list">${cats.map((c) => `<h4 class="tp-h">${esc(c)}</h4>${tp.templates.filter((x) => x.cat === c).map((x) => `<button type="button" class="tpl-row" data-it="${esc(x.id)}">${icon('draft')}<span><b>${esc(x.title)}</b></span></button>`).join('')}`).join('')}</div></section>
+      <section class="card"><header><h3>${icon('doc')}${t('intl.saved')}</h3></header>${saved.drafts.length ? `<ul class="draft-list">${saved.drafts.map((d) => `<li><a href="#/draft/${d.id}"><span class="dl-ic">${icon('draft')}</span>
+        <span><b>${esc(d.title)}</b><small>${esc(d.case_no)} · ${esc(d.updated_by_name || '')} · ${ago(d.updated_at)} ${stChip(d)}</small></span></a></li>`).join('')}</ul>` : `<p class="muted small">${t('intl.none')}</p>`}
+        <p class="tiny muted">${t('intl.disclaimer')}</p></section></div></div>`;
+    $$('[data-it]', v).forEach((b) => { b.onclick = async () => {
+      const T = tp.templates.find((x) => x.id === b.dataset.it);
+      const cs = (await api('GET', '/api/cases')).cases.filter((c) => c.status !== 'disposed');
+      const dv = (f) => (f.default && !f.default.includes('{{') ? f.default : '');
+      const field = (f) => `<label>${esc(f.label)}${f.type === 'textarea' ? `<textarea name="${esc(f.key)}" rows="3" placeholder="${esc(f.placeholder || '')}"></textarea>`
+        : `<input name="${esc(f.key)}" placeholder="${esc(f.placeholder || (f.default ? t('intl.fromCase') : ''))}" value="${esc(dv(f))}">`}</label>`;
+      const m = modal(esc(T.title), `<form class="form" id="f-it">
+        <label>${t('intl.case')}<select name="case_id" required>${cs.map((c) => `<option value="${c.id}">${esc(c.case_no)} · ${esc(c.petitioner)} v. ${esc(c.respondent)}</option>`).join('')}</select></label>
+        ${cs.length ? '' : `<p class="muted">${t('intl.noCase')}</p>`}
+        ${(T.fields || []).map(field).join('')}
+        ${T.hint ? `<p class="small muted">${icon('alert')} ${esc(T.hint)}</p>` : ''}
+        <p class="tiny muted">${t('intl.blanks')}</p>
+        <div class="row-end"><button class="btn primary" ${cs.length ? '' : 'disabled'}>${icon('draft')}${t('intl.make')}</button></div></form>`, { wide: true });
+      $('#f-it', m.el || document).onsubmit = async (e) => {
+        e.preventDefault();
+        const { case_id, ...answers } = Object.fromEntries(new FormData(e.target));
+        try { const r = await api('POST', `/api/intl-templates/${encodeURIComponent(T.id)}/draft`, { case_id: Number(case_id), answers }); if (m.close) m.close(); go(`#/draft/${r.id}`); }
+        catch (x) { toast(x.message); }
+      };
+    }; });
+  }
+
   /* the Drafts page: one subject at a time — its templates, its Acts and its tools — beside the drafts already made */
   const SUBJECTS = [
     { key: 'all', acts: [], tpl: null, tools: ['calc', 'convert', 'cheque'] },
@@ -1531,6 +1565,7 @@
   async function renderDrafts() {
     const v = shell('drafts', t('nav.drafts'));
     if (!isPro()) { v.innerHTML = upgradeHtml(); return; }
+    if (REG().id !== 'india') { await renderIntlDrafts(v); return; }
     v.innerHTML = `<div class="loading">${t('loading')}</div>`;
     const [tp, saved, acts] = await Promise.all([getTemplates(), api('GET', '/api/drafts'), getLibrary()]);
     let key = store.get('ld-subject') || 'all';
@@ -4151,7 +4186,7 @@
         ${T.hint ? `<p class="ed-hint">${icon('alert')}<span>${esc(pick(T.hint, S.lang === 'hi' && T.hint.hi ? 'hi' : 'en'))}</span></p>` : ''}
       </section>`;
     };
-    v.innerHTML = `<div class="editor">
+    v.innerHTML = `<div class="editor ${REG().id !== 'india' ? 'intl' : ''}">
       <div class="ed-bar">
         <a class="back" href="#/drafts">${icon('left')}${t('nav.drafts')}</a>
         <div class="ed-title"><b id="ed-name">${esc(titleText())}</b><small><a href="#/case/${c.case.id}">${esc(c.case.case_no)}</a> · ${esc(c.case.petitioner)} ${t('vs')} ${esc(c.case.respondent)}</small></div>

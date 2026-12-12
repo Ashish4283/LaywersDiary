@@ -1567,3 +1567,11 @@ table.sheet-t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .chk-list q { display: block; margin: 3px 0 0 4px; font-style: italic; color: var(--muted, #64748b); font-size: 13px; }
 .chk-list small { display: block; margin-left: 4px; }
 #ed-badge .chip { white-space: nowrap; }
+
+/* US / UK drafting: no Hindi or Indian-court controls in the editor */
+.editor.intl .ed-tools .seg, .editor.intl #ed-hindi, .editor.intl .ed-side { display: none; }
+.tpl-row { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; background: none; border: 0; padding: 8px 4px; border-bottom: 1px solid rgba(20, 37, 74, .08); cursor: pointer; font: inherit; color: inherit; }
+.tpl-row:hover { background: rgba(20, 37, 74, .04); }
+.editor.intl .ed-grid { grid-template-columns: minmax(0, 1fr); }
+.editor.intl .ed-status { display: none; }
+.editor.intl .paper { margin-inline: auto; }

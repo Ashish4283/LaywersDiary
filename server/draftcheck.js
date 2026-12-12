@@ -82,7 +82,8 @@ export function checkDraft(rawText, c, known = {}) {
     if (!flat.includes(n) && !(first && flat.includes(first))) add('warn', 'party', `The ${label} on record (${clean(name)}) is not named in the draft.`);
   }
 
-  // 2. citations: every section, order and rule, and article must exist in the law library
+  // 2. citations: every section, order and rule, and article must exist in the law library (India's library only)
+  if ((known.region || 'india') === 'india') {
   const seen = new Set();
   const cite = (re, kind) => {
     for (const m of text.matchAll(re)) {
@@ -115,6 +116,7 @@ export function checkDraft(rawText, c, known = {}) {
   cite(/(?:\b[Ss]ections?|\bSECTIONS?|\b[Ss]ec\.?|\b[Ss]\.|धारा)\s*(\d{1,4})\s?(\([a-zA-Z]\)|[A-Z](?![A-Za-z])|[कखगघ])?(?![\d/])/g, 'section');
   cite(/\border\s*([ivxlc]+|\d{1,2})\s*,?\s*rule\s*(\d{1,3}[a-z]?)/gi, 'order');
   cite(/(?:\barticle|\bart\.|अनुच्छेद)\s*(\d{1,3}[a-z]?)/gi, 'article');
+  }
 
   // 3. judgments: an AI must not cite any; a person may, but each must be checked against the report
   const judg = /\b(?:AIR\s*\d{4}|\(\d{4}\)\s*\d+\s*SCC|\d{4}\s*SCC\s*OnLine|\d{4}\s*\(\d+\)\s*SCC|SCR|\d{4}\s*Cri\.?\s*L\.?\s*J|MPLJ|CGLJ|ILR)\b/g;

@@ -36,6 +36,7 @@ import { zone } from './util.js';
 import { mountMailout } from './mailout.js';
 import { checkDraft, VERIFY_SYSTEM, parseVerify } from './draftcheck.js';
 import { mountConnector, ensureConnector } from './connector.js';
+import { intlList, buildIntl } from './templates-intl.js';
 import { REGION, regionInfo, validZone } from './region.js';
 import { todayIST, addDays, daysBetween, weekday, isDate, isTime, str, verifyPassword, hashPassword, signSession, readSession, parseCookies, PURPOSES, STAGES } from './util.js';
 
@@ -854,6 +855,24 @@ app.get('/api/cpc/item/:id', auth(...STAFF), pro, (req, res) => {
 });
 app.get('/api/cpc/search', auth(...STAFF), pro, (req, res) => res.json(withTemplates(lib.search(str(req.query.q, 200), { limit: 25, act: 'cpc' }))));
 app.get('/api/templates', auth(...STAFF), pro, (req, res) => res.json({ categories: CATEGORIES, templates: TEMPLATES }));
+// United States and United Kingdom: drafting templates that make a first draft from the case, then the usual editor, checks and approval
+app.get('/api/intl-templates', auth(...STAFF), pro, (req, res) => res.json({ region: REGION.id, templates: intlList(REGION.id) }));
+app.post('/api/intl-templates/:id/draft', auth(...STAFF), pro, wrap(async (req, res) => {
+  const u = req.user, b = req.body || {};
+  const c = await loadCase(u, b.case_id);
+  if (!c || !canEdit(u, c)) return bad(res, 'notFound', 404);
+  const s = await getSettings();
+  const [[lw]] = await pool.query('SELECT name FROM users WHERE id = ?', [c.lawyer_id]);
+  const out = buildIntl(REGION.id, String(req.params.id), { ...c, lawyer_name: lw ? lw.name : u.name, firm: s.chamber_name, firm_email: s.chamber_email || u.email,
+    firm_address: [s.address, s.city, s.state].filter(Boolean).join(', '), firm_phone: s.phone, tz: await chamberTz() }, b.answers && typeof b.answers === 'object' ? b.answers : {});
+  if (!out) return bad(res, 'notFound', 404);
+  const esc = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const body = out.text.split('\n').map((l) => `<p>${esc(l) || '&nbsp;'}</p>`).join('');
+  const [r] = await pool.query("INSERT INTO drafts (case_id, template, lang, title, fields, body, created_by, updated_by) VALUES (?, 'general', 'en', ?, ?, ?, ?, ?)",
+    [c.id, out.title.slice(0, 250), JSON.stringify({ intl: String(req.params.id) }), body, u.id, u.id]);
+  await audit(u.id, 'draft.save', out.title, c.id);
+  res.json({ ok: true, id: r.insertId });
+}));
 
 // Everything a draft fills in for this case: court, judge, parties, narrator, next date, free dates.
 app.get('/api/drafting/:caseId', auth(...STAFF), pro, wrap(async (req, res) => {
@@ -940,7 +959,7 @@ app.post('/api/drafts/:id/check', auth(...STAFF), pro, wrap(async (req, res) => 
   const text = draftText(req.body || {});
   if (!text.trim()) return bad(res, 'missingFields');
   const sha = shaText(text);
-  const own = checkDraft(text, c, { dates: await knownDates(c.id) });
+  const own = checkDraft(text, c, { dates: await knownDates(c.id), region: REGION.id });
   const prev = parse(d.check_json) || {};
   const check = { own: { ...own, at: new Date().toISOString(), by: u.name }, ai: prev.ai && prev.ai.sha === sha ? prev.ai : null, sha };
   const status = d.status === 'approved' && d.approved_sha === sha ? 'approved' : 'checked';
