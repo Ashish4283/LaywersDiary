@@ -126,7 +126,8 @@
     try { j = await r.json(); } catch { /* not JSON */ }
     if (r.status === 401 && !url.startsWith('/api/auth') && url !== '/api/me') { S.me = null; go('#/login'); }
     if (j.error === 'plan' && S.me) S.me.plan = 'free';
-    if (j.error === 'consent' && S.me) { S.me.needsConsent = true; go('#/consent'); }   // the server enforces the privacy notice too
+    if (j.error === 'consent' && S.me) { S.me.needsConsent = true; go('#/consent'); }
+    if (j.error === 'subscription') { location.href = '/account'; }   // the server enforces the privacy notice too
     if (!r.ok) {
       const e = new Error(j.error === 'ai' ? `${t('err.ai', { msg: j.message || '' })}${j.wait ? ` ${t('err.aiWait', { s: j.wait })}` : ''}`
         : t(`err.${j.error}`) !== `err.${j.error}` ? t(`err.${j.error}`) : t('err.server'));
@@ -193,6 +194,13 @@
     S.lang = S.me.user.lang || S.lang;
     store.set('ld-lang', S.lang);
     applyTheme();
+    // production: a reminder before the paid month runs out (once per sign-in)
+    const sub = S.me.subscription;
+    if (sub && ['ending', 'grace'].includes(sub.state) && !S.subWarned) {
+      S.subWarned = true;
+      setTimeout(() => toast(t(sub.state === 'grace' ? 'plat.grace' : 'plat.ending', { d: fDate(sub.paid_until) }),
+        S.me.user.role === 'senior' ? { label: t('plat.renew'), fn: () => { location.href = '/account'; } } : null), 800);
+    }
   }
   let routing = 0;
   async function route() {
@@ -293,11 +301,11 @@
       </section>
     </div>` : `
         <div class="lp-head"><h2>${t('login.title')}</h2></div>
-        <div class="seg full" role="tablist">
+        ${m.demo ? `<div class="seg full" role="tablist">
           <button type="button" data-tab="adv" class="on">${t('login.tab.adv')}</button>
           <button type="button" data-tab="cli">${t('login.tab.client')}</button>
           <button type="button" data-tab="ven">${t('login.tab.vendor')}</button>
-        </div>
+        </div>` : ''}
         <form id="f-adv" class="form" autocomplete="on">
           <label>${t('f.email')}<input name="email" type="email" required autocomplete="username"></label>
           <label>${t('f.password')}<input name="password" type="password" required autocomplete="current-password"></label>
@@ -313,6 +321,7 @@
           <p class="muted small" id="cli-note">${t('login.clientNote')}</p>
         </form>
         <p class="err" id="login-err" role="alert"></p>
+        ${m.platform ? `<p class="muted small">${t('plat.newHere')} <a href="/register">${t('plat.register')}</a> · <a href="/home">${t('plat.home')}</a> · <a href="/account">${t('plat.account')}</a></p>` : ''}
         ${m.demo ? `<div class="demo-box">
           <h3>${t('login.quick')}</h3>
           ${[['adv', (r) => !['client', 'detective'].includes(r)], ['cli', (r) => r === 'client'], ['ven', (r) => r === 'detective']].map(([g, ok]) => {
@@ -4802,6 +4811,7 @@
 
   async function renderMe() {
     const u = S.me.user;
+    const sub = S.me.subscription;
     const v = shell('me', isClient() ? t('nav.mydata') : t('nav.me'));
     const p = u.prefs || {};
     const c = S.me.consent || {};
@@ -4828,8 +4838,8 @@
             ${pushState === 'granted' ? `<button class="btn" id="push-test">${t('me.pushTest')}</button>` : ''}</div>
             ${/iphone|ipad/i.test(navigator.userAgent) && !window.navigator.standalone ? `<p class="muted small">${t('me.iosHint')}</p>` : ''}
           </div>
-          ${isClient() ? '' : `<div class="toggles">${['push', 'email', 'whatsapp', 'sms'].map((k) => `<label class="switch"><input type="checkbox" data-pref="${k}" ${k === 'sms' ? (p.sms ? 'checked' : '') : p[k] !== false ? 'checked' : ''}><span></span>${t(`me.ch.${k}`)}</label>`).join('')}</div>
-          <p class="muted small">${t('me.channelsNote')}</p>`}
+          ${isClient() ? '' : `<div class="toggles">${(S.me.demo ? ['push', 'email', 'whatsapp', 'sms'] : ['push', 'email']).map((k) => `<label class="switch"><input type="checkbox" data-pref="${k}" ${k === 'sms' ? (p.sms ? 'checked' : '') : p[k] !== false ? 'checked' : ''}><span></span>${t(`me.ch.${k}`)}</label>`).join('')}</div>
+          <p class="muted small">${t(S.me.demo ? 'me.channelsNote' : 'me.channelsReal')}</p>`}
         </section>
         <section class="card">
           <header><h3>${icon('install')}${t('me.app')}</h3></header>
@@ -4847,6 +4857,12 @@
           <header><h3>${icon('draft')}${t('me.drafting')}</h3></header>
           <form class="form" id="f-enrol"><label>${t('dr.enrolment')}<input name="enrolment" value="${esc((u.profile || {}).enrolment || '')}" placeholder="CG/1234/2015"><small>${t('me.enrolmentNote')}</small></label>
             <div class="row-end"><button class="btn sm">${t('a.save')}</button></div></form>
+        </section>` : ''}
+        ${sub && u.role === 'senior' ? `<section class="card">
+          <header><h3>${icon('star')}${t('plat.subTitle')}</h3></header>
+          <p>${t('plat.paidUntil', { d: fDate(sub.paid_until) })}</p>
+          <p class="small muted">${t('plat.subNote')}</p>
+          <div class="row"><a class="btn primary" href="/account">${t('plat.manage')}</a></div>
         </section>` : ''}
         ${['senior', 'partner'].includes(u.role) && !S.me.demo ? '<section class="card span2" id="team-card"></section>' : ''}
         ${isStaff() && !S.me.demo ? `<section class="card">

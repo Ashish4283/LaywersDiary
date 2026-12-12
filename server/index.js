@@ -16,7 +16,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import multer from 'multer';
-import { pool, ensureSchema, audit, getSettings, setSetting } from './db.js';
+import { pool, ensureSchema, audit, getSettings, setSetting, PLATFORM, tenantCtx, tenantPool, inTenant } from './db.js';
+import { mountPlatform, ensurePlatform, subscription, tenantCookie, readTenant, loginTenant, emailTaken, addLogin, activeTenants, tenantUploads, ppool } from './platform.js';
 import * as lib from './library.js';
 import { buildPdf, enqueue, sha256, ocrAvailable, queueLength } from './scan.js';
 import { paperBook, stampedCopy, markText, mergeable } from './bundle.js';
@@ -35,6 +36,13 @@ import { todayIST, addDays, daysBetween, weekday, isDate, isTime, str, verifyPas
 
 const PORT = Number(process.env.PORT || 4100);
 const UPLOAD_DIR = process.env.UPLOAD_DIR || '/var/lib/lawyers-diary/uploads';
+// production: each chamber's files in a folder of its own (deleted with the chamber); otherwise the one folder
+const UP = () => {
+  if (!PLATFORM) return UPLOAD_DIR;
+  const t = (tenantCtx.getStore() || {}).tenant;
+  if (!t) throw new Error('no chamber context for files');
+  return tenantUploads(UPLOAD_DIR, t);
+};
 const DEMO = process.env.DEMO_MODE !== 'off';
 const COOKIE = 'ld_session';
 const SESSION_TTL = 12 * 3600;
@@ -58,19 +66,28 @@ app.set('trust proxy', 'loopback');
 const jsonSmall = express.json({ limit: '200kb' }), jsonReport = express.json({ limit: '6mb' });
 app.use((req, res, next) => (/^\/api\/spots\/\d+\/report$/.test(req.path) ? jsonReport : jsonSmall)(req, res, next));
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+if (PLATFORM) app.use('/api', (req, res, next) => {
+  const t = readTenant(req);
+  req.ctx = t ? { tenant: t.tenant, pool: tenantPool(t.tenant), uid: t.uid } : null;
+  next();
+});
 
-const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const wrap = (fn) => (req, res, next) => {
+  const go = () => Promise.resolve(fn(req, res, next)).catch(next);
+  return PLATFORM && req.ctx ? tenantCtx.run(req.ctx, go) : go();
+};
 const bad = (res, code, status = 422, message = code) => res.status(status).json({ error: code, message });
 const parse = (s, d = {}) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
 /* ---------------------------------------------------------------- session --- */
-const setSession = (res, uid) => res.setHeader('Set-Cookie',
+const setSession = (res, uid) => res.append('Set-Cookie',
   `${COOKIE}=${signSession(uid, SESSION_TTL)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL}`);
-const clearSession = (res) => res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`);
+const clearSession = (res) => res.append('Set-Cookie', `${COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`);
 
 async function currentUser(req) {
-  const uid = readSession(parseCookies(req.headers.cookie)[COOKIE]);
+  // production: one signed cookie carries the chamber and the user together, so they cannot be mixed and matched
+  const uid = PLATFORM ? (req.ctx && req.ctx.uid) : readSession(parseCookies(req.headers.cookie)[COOKIE]);
   if (!uid) return null;
   const [[u]] = await pool.query('SELECT * FROM users WHERE id = ? AND active = 1', [uid]);
   return u || null;
@@ -85,6 +102,10 @@ const auth = (...roles) => wrap(async (req, res, next) => {
   if (roles.length && !roles.includes(u.role)) return bad(res, 'forbidden', 403);
   if (req.method !== 'GET' && req.get('x-diary') !== '1') return bad(res, 'forbidden', 403);
   if (u.role === 'detective' && !DETECTIVE_OK.test(req.path)) return bad(res, 'forbidden', 403);
+  if (PLATFORM && !SUB_FREE.has(req.path)) {
+    const sub = await subCached(req.ctx.tenant);
+    if (!sub.ok) return bad(res, 'subscription', 402);
+  }
   if (u.role === 'client' && !CONSENT_FREE.has(req.path)) {
     const c = await latestConsent(u.id);
     if (!c || c.version !== CONSENT_VERSION || !c.docs) return bad(res, 'consent', 403);
@@ -94,6 +115,15 @@ const auth = (...roles) => wrap(async (req, res, next) => {
   next();
 });
 const csrf = (req, res, next) => (req.get('x-diary') === '1' ? next() : bad(res, 'forbidden', 403));
+const SUB_FREE = new Set(['/api/me', '/api/me/export', '/api/me/request', '/api/me/password']);
+const subCache = new Map();
+async function subCached(t) {
+  const c = subCache.get(t);
+  if (c && c.at > Date.now() - 30_000) return c.v;
+  const v = await subscription(t);
+  subCache.set(t, { at: Date.now(), v });
+  return v;
+}
 
 const hits = new Map();
 function limited(key, max, ms) {
@@ -174,7 +204,7 @@ async function awayWarning(c, h) {
 
 /* ------------------------------------------------------------------- meta --- */
 app.get('/api/meta', wrap(async (req, res) => {
-  const out = { purposes: PURPOSES, stages: STAGES, consentVersion: CONSENT_VERSION, demo: DEMO };
+  const out = { purposes: PURPOSES, stages: STAGES, consentVersion: CONSENT_VERSION, demo: DEMO, platform: PLATFORM };
   // a real (not demo) diary with no head of chamber yet: the sign-in page offers "Set up your chamber"
   if (!DEMO) out.setup = await needsSetup();
   if (DEMO) {
@@ -186,7 +216,7 @@ app.get('/api/meta', wrap(async (req, res) => {
 }));
 
 /* ------------------------------------------------------------------- auth --- */
-const needsSetup = async () => !DEMO && !(await pool.query("SELECT 1 FROM users WHERE role = 'senior' AND active = 1 LIMIT 1"))[0].length;
+const needsSetup = async () => !DEMO && !PLATFORM && !(await pool.query("SELECT 1 FROM users WHERE role = 'senior' AND active = 1 LIMIT 1"))[0].length;
 const goodEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const STAFF_COLORS = ['#0f766e', '#b45309', '#7c3aed', '#be123c', '#1d4ed8', '#4d7c0f', '#a21caf'];
 
@@ -211,9 +241,22 @@ app.post('/api/auth/setup', csrf, wrap(async (req, res) => {
 app.post('/api/auth/login', csrf, wrap(async (req, res) => {
   if (limited(`login:${req.ip}`, 20, 10 * 60_000)) return bad(res, 'tooMany', 429);
   const email = str(req.body?.email, 190).toLowerCase();
-  const [[u]] = await pool.query("SELECT * FROM users WHERE email = ? AND role <> 'client' AND active = 1", [email]);
+  let t = null;
+  if (PLATFORM) {
+    t = await loginTenant(email);
+    if (!t) return bad(res, 'badLogin', 401);
+    req.ctx = { tenant: t, pool: tenantPool(t) };
+  }
+  const find = () => pool.query("SELECT * FROM users WHERE email = ? AND role <> 'client' AND active = 1", [email]);
+  const [[u]] = PLATFORM ? await tenantCtx.run(req.ctx, find) : await find();
   if (!u || !verifyPassword(String(req.body?.password || ''), u.password_hash)) return bad(res, 'badLogin', 401);
   setSession(res, u.id);
+  if (PLATFORM) {
+    res.append('Set-Cookie', tenantCookie(t, SESSION_TTL, u.id));
+    // the head of chamber also reaches the subscription page (renewal, export, deletion) without signing in again
+    const [[acct]] = await ppool.query("SELECT id FROM accounts WHERE email = ? AND tenant_id = ? AND status <> 'deleted'", [email, t]);
+    if (acct) plat.setAcct(res, acct.id);
+  }
   await audit(u.id, 'login', 'password');
   res.json({ ok: true });
 }));
@@ -232,6 +275,7 @@ app.post('/api/auth/demo', csrf, wrap(async (req, res) => {
 const otps = new Map();
 const normPhone = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 app.post('/api/auth/otp/send', csrf, wrap(async (req, res) => {
+  if (!DEMO) return bad(res, 'noSms', 403);
   const phone = normPhone(req.body?.phone);
   if (phone.length !== 10) return bad(res, 'badPhone');
   if (limited(`otp:${phone}`, 5, 60 * 60_000) || limited(`otp-ip:${req.ip}`, 20, 60 * 60_000)) return bad(res, 'tooMany', 429);
@@ -242,6 +286,7 @@ app.post('/api/auth/otp/send', csrf, wrap(async (req, res) => {
   res.json({ sent: true, demoCode: DEMO ? code : undefined });
 }));
 app.post('/api/auth/otp/verify', csrf, wrap(async (req, res) => {
+  if (!DEMO) return bad(res, 'noSms', 403);
   const phone = normPhone(req.body?.phone);
   const e = otps.get(phone);
   if (!e || e.exp < Date.now()) return bad(res, 'codeExpired', 401);
@@ -254,7 +299,11 @@ app.post('/api/auth/otp/verify', csrf, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.post('/api/auth/logout', csrf, (req, res) => { clearSession(res); res.json({ ok: true }); });
+app.post('/api/auth/logout', csrf, (req, res) => {
+  clearSession(res);
+  if (PLATFORM) { res.append('Set-Cookie', 'ld_t=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0'); res.append('Set-Cookie', 'ld_acct=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0'); }
+  res.json({ ok: true });
+});
 
 /* --------------------------------------------------------------------- me --- */
 app.get('/api/me', auth(), wrap(async (req, res) => {
@@ -266,6 +315,7 @@ app.get('/api/me', auth(), wrap(async (req, res) => {
     user: pub(u), today: todayIST(), nextCourtDay: nextCourtDay(todayIST()), unread, consent,
     needsConsent: u.role === 'client' && (!consent || consent.version !== CONSENT_VERSION || !consent.docs),
     vapidKey: vapidPublicKey(), demo: DEMO, plan: s.plan, chamber: { name: s.chamber_name },
+    subscription: PLATFORM && STAFF.includes(u.role) ? await subCached(req.ctx.tenant) : null,
   };
   if (STAFF.includes(u.role)) {
     [out.lawyers] = await pool.query(`SELECT id, name, title, role, color FROM users WHERE role IN ('senior','partner','junior') AND active = 1
@@ -314,11 +364,12 @@ app.post('/api/team', auth('senior'), wrap(async (req, res) => {
   if (password.length < 8) return bad(res, 'weakPassword');
   if (b.phone && phone.length !== 10) return bad(res, 'badPhone');
   const [[dup]] = await pool.query('SELECT id FROM users WHERE email = ? OR (? <> \'\' AND phone = ?)', [email, phone, phone]);
-  if (dup) return bad(res, 'taken', 409);
+  if (dup || (PLATFORM && await emailTaken(email))) return bad(res, 'taken', 409);
   const [[{ n }]] = await pool.query('SELECT COUNT(*) n FROM users');
   const title = str(b.title, 120) || { partner: 'Partner', junior: 'Associate advocate', clerk: 'Clerk' }[b.role];
   const [r] = await pool.query('INSERT INTO users (role, name, title, email, phone, password_hash, color, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     [b.role, name, title, email, phone || null, hashPassword(password), STAFF_COLORS[n % STAFF_COLORS.length], b.lang === 'hi' ? 'hi' : 'en']);
+  if (PLATFORM) await addLogin(email, req.ctx.tenant);
   await audit(req.user.id, 'user.add', `${name} (${b.role})`);
   res.json({ ok: true, id: r.insertId });
 }));
@@ -1034,10 +1085,10 @@ app.post('/api/cases/:id/documents', auth(), upload.single('file'), wrap(async (
   const client = u.role === 'client';
   const shared = client ? 1 : (req.body.shared === '1' ? 1 : 0);
   const stored = `${crypto.randomUUID()}.${ext}`;
-  fs.mkdirSync(path.join(UPLOAD_DIR, String(c.id)), { recursive: true });
-  fs.renameSync(req.file.path, path.join(UPLOAD_DIR, String(c.id), stored));
+  fs.mkdirSync(path.join(UP(), String(c.id)), { recursive: true });
+  fs.renameSync(req.file.path, path.join(UP(), String(c.id), stored));
   const title = str(req.body.title, 200) || req.file.originalname.replace(/\.[^.]+$/, '');
-  const fileHash = sha256(fs.readFileSync(path.join(UPLOAD_DIR, String(c.id), stored)));
+  const fileHash = sha256(fs.readFileSync(path.join(UP(), String(c.id), stored)));
   await pool.query(`INSERT INTO documents (case_id, hearing_id, title, file_name, stored, mime, size, shared, uploaded_by, folder, seq, doc_date, sha256)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   [c.id, hearingId, title, str(req.file.originalname, 200), stored, ALLOWED[ext], req.file.size, shared, u.id,
@@ -1053,7 +1104,7 @@ async function docAccess(u, d) {
   if (!d) return null;
   if (d.case_id && u.role !== 'detective') {
     const c = await loadCase(u, d.case_id);
-    if (c && !(u.role === 'client' && !d.shared && d.uploaded_by !== u.id)) return { c, file: path.join(UPLOAD_DIR, String(d.case_id), path.basename(d.stored)) };
+    if (c && !(u.role === 'client' && !d.shared && d.uploaded_by !== u.id)) return { c, file: path.join(UP(), String(d.case_id), path.basename(d.stored)) };
   }
   // a photograph or report of a capture the person may see (an independent one, or one assigned to them)
   const m = ['photo', 'spot'].includes(d.source) ? docMeta(d.meta) || {} : {};
@@ -1212,13 +1263,13 @@ app.post('/api/cases/:id/scans', auth(...STAFF), pro2, scanUpload.array('pages',
   const id = r.insertId;
   await audit(u.id, 'doc.scan', title, c.id);
   enqueue(async () => {
-    const work = fs.mkdtempSync(path.join(UPLOAD_DIR, 'tmp', 'scan-'));
+    const work = (fs.mkdirSync(path.join(UPLOAD_DIR, 'tmp'), { recursive: true }), fs.mkdtempSync(path.join(UPLOAD_DIR, 'tmp', 'scan-')));
     try {
       const ocr = await ocrAvailable();
       const pdf = await buildPdf(pages, { caseNo: c.case_no, seq, title, by: u.name, device: record.device, lang, ocr,
         docDate: isDate(req.body.doc_date) ? req.body.doc_date : null }, work);
-      fs.mkdirSync(path.join(UPLOAD_DIR, String(c.id)), { recursive: true });
-      fs.writeFileSync(path.join(UPLOAD_DIR, String(c.id), stored), pdf.buffer);
+      fs.mkdirSync(path.join(UP(), String(c.id)), { recursive: true });
+      fs.writeFileSync(path.join(UP(), String(c.id), stored), pdf.buffer);
       await pool.query("UPDATE documents SET size = ?, sha256 = ?, ocr = ?, status = 'ready' WHERE id = ?", [pdf.buffer.length, sha256(pdf.buffer), pdf.text.slice(0, 500_000), id]);
       if (req.body.shared === '1' && c.client_id) await notify([c.client_id], (lng) => M.docShared(lng, c, title), { kind: 'document', link: `#/case/${c.id}` });
     } catch (e) {
@@ -1239,7 +1290,7 @@ app.get('/api/documents/:id/stamped', auth(), pro2, wrap(async (req, res) => {
   const [[d]] = await pool.query('SELECT * FROM documents WHERE id = ?', [Number(req.params.id) || 0]);
   const c = d && await loadCase(u, d.case_id);
   if (!c || (u.role === 'client' && !d.shared && d.uploaded_by !== u.id)) return bad(res, 'notFound', 404);
-  const file = path.join(UPLOAD_DIR, String(d.case_id), path.basename(d.stored));
+  const file = path.join(UP(), String(d.case_id), path.basename(d.stored));
   if (!fs.existsSync(file) || !mergeable(d.mime)) return bad(res, 'badFile');
   const buf = await stampedCopy(file, d.mime, d.exhibit, c.case_no, d.sha256);
   if (!buf) return bad(res, 'badFile');
@@ -1258,15 +1309,15 @@ app.post('/api/cases/:id/paperbook', auth(...STAFF), pro2, wrap(async (req, res)
   const [rows] = await pool.query("SELECT * FROM documents WHERE case_id = ? AND id IN (?) AND status = 'ready'", [c.id, ids]);
   const docs = ids.map((id) => rows.find((r) => r.id === id)).filter(Boolean).map((d) => ({
     title: d.title, exhibit: d.exhibit, doc_date: d.doc_date ? String(d.doc_date).slice(0, 10) : null,
-    file: path.join(UPLOAD_DIR, String(c.id), path.basename(d.stored)), mime: d.mime, sha: d.sha256 }));
+    file: path.join(UP(), String(c.id), path.basename(d.stored)), mime: d.mime, sha: d.sha256 }));
   if (!docs.length) return bad(res, 'notFound', 404);
   const s = await getSettings();
   const title = str(req.body.title, 200) || `Paper book - ${c.case_no}`;
   const book = await paperBook(docs, { caseNo: c.case_no, parties: `${c.petitioner} v. ${c.respondent}`, court: `In the ${c.court}${s.city ? `, ${s.city}` : ''}`,
     title, position: req.body.position === 'top' ? 'top' : 'bottom', stamp: req.body.stamp !== false, by: u.name });
   const stored = `${crypto.randomUUID()}.pdf`;
-  fs.mkdirSync(path.join(UPLOAD_DIR, String(c.id)), { recursive: true });
-  fs.writeFileSync(path.join(UPLOAD_DIR, String(c.id), stored), book.buffer);
+  fs.mkdirSync(path.join(UP(), String(c.id)), { recursive: true });
+  fs.writeFileSync(path.join(UP(), String(c.id), stored), book.buffer);
   const seq = await nextSeq(c.id);
   const meta = { bundle: book.rows, skipped: book.skipped, indexPages: book.indexPages, position: req.body.position === 'top' ? 'top' : 'bottom', by: u.name };
   const [r] = await pool.query(`INSERT INTO documents (case_id, title, file_name, stored, mime, size, shared, uploaded_by, folder, seq, pages, source, sha256, meta, status)
@@ -1299,7 +1350,7 @@ const spotOut = (s) => ({ id: s.id, case_id: s.case_id, ref_no: s.ref_no, title:
   acc: s.subject_acc, how: s.subject_how, present: s.present, checks: docMeta(s.checks) || {}, report_id: s.report_id, created_at: s.created_at,
   assigned_to: s.assigned_to || null, assigned_at: s.assigned_at || null, brief: s.brief || null, due_date: s.due_date ? String(s.due_date).slice(0, 10) : null });
 // where a capture's files are kept: in its case's folder, or (no case yet) in a folder of its own
-const spotDir = (s) => (s.case_id ? path.join(UPLOAD_DIR, String(s.case_id)) : path.join(UPLOAD_DIR, 'detective', String(s.id)));
+const spotDir = (s) => (s.case_id ? path.join(UP(), String(s.case_id)) : path.join(UP(), 'detective', String(s.id)));
 /**
  * A capture the person may see: of a case they can see, or an independent one they made (or any, for the chamber's leads),
  * or one assigned to them. "field" is the assignee's view: they take the photographs, write notes and make the report, but do
@@ -1459,7 +1510,7 @@ app.post('/api/spots/:id/link', auth(...STAFF), pro2, wrap(async (req, res) => {
   if (x.s.case_id) return bad(res, 'alreadyLinked');
   const c = await loadCase(u, req.body && req.body.case_id);
   if (!c || !canEdit(u, c)) return bad(res, 'notFound', 404);
-  const from = spotDir(x.s), to = path.join(UPLOAD_DIR, String(c.id));
+  const from = spotDir(x.s), to = path.join(UP(), String(c.id));
   fs.mkdirSync(to, { recursive: true });
   const [docs] = await pool.query("SELECT id, stored, meta FROM documents WHERE case_id IS NULL AND source IN ('photo', 'spot') ORDER BY id");
   const mine = docs.filter((d) => (docMeta(d.meta) || {}).spot === x.s.id);
@@ -1773,10 +1824,13 @@ app.post('/api/demo/reset', auth('senior'), wrap(async (req, res) => {
 }));
 
 /* --------------------------------------------------------------- accounts --- */
-mountBilling(app, { pool, auth, wrap, bad, pro, audit, notify, loadCase, str, isDate, todayIST, upload, UPLOAD_DIR, getSettings, setSetting, STAFF, normPhone });
+mountBilling(app, { pool, auth, wrap, bad, pro, audit, notify, loadCase, str, isDate, todayIST, upload, UP, getSettings, setSetting, STAFF, normPhone });
 
 /* ------------------------------------------------------------- agreements --- */
 mountLegal(app, { pool, auth, wrap, bad, audit, getSettings, setSetting, STAFF });
+
+/* ---------------------------------------------- production platform --- */
+const plat = PLATFORM ? mountPlatform(app, { wrap, bad, csrf, limited, UPLOAD_BASE: UPLOAD_DIR }) : null;
 
 /* ------------------------------------------------- outsourced services --- */
 mountServices(app, { pool, auth, wrap, bad, audit, notify, loadCase, str, isDate, addDays, todayIST, normPhone, STAFF, LEADS });
@@ -1884,11 +1938,18 @@ app.use((err, req, res, next) => {
   else next(err);
 });
 
-await ensureSchema();
-if (DEMO && await isEmpty()) {
+if (PLATFORM) {
+  await ensurePlatform();
+  for (const t of await activeTenants()) await inTenant(t, () => ensureSchema());
+} else await ensureSchema();
+if (!PLATFORM && DEMO && await isEmpty()) {
   const r = await seedDemo(UPLOAD_DIR);
   console.log(`[diary] demo data loaded: ${r.users} people, ${r.cases} cases`);
   await runReminders({ force: true });
 }
-startReminderClock();
+if (PLATFORM) {
+  // the same reminders, for each paying chamber in turn, inside its own database
+  const tick = async () => { for (const t of await activeTenants().catch(() => [])) await inTenant(t, () => runReminders()).catch((e) => console.warn(`[diary] reminders t${t}:`, e.message)); };
+  if (process.env.REMINDERS !== 'off') { setTimeout(tick, 20_000); setInterval(tick, 5 * 60_000).unref?.(); }
+} else startReminderClock();
 app.listen(PORT, '127.0.0.1', () => console.log(`[diary] API on http://127.0.0.1:${PORT}`));

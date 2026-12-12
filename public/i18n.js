@@ -3,6 +3,12 @@
    Entries that depend on a count are functions. */
 window.I18N = {
   en: {
+    'me.channelsReal': 'Reminders reach you as app notifications and by email.',
+    'plat.newHere': 'New chamber?', 'plat.register': 'Register', 'plat.home': 'Plans and pricing', 'plat.account': 'My account',
+    'plat.subTitle': 'Subscription', 'plat.paidUntil': 'Paid until {d}.', 'plat.subNote': 'Renew, change plan, download all the chamber\'s data or delete the chamber on the account page.',
+    'plat.manage': 'Subscription and data', 'plat.renew': 'Renew',
+    'plat.ending': 'The subscription ends on {d}. Renew to keep the diary open.', 'plat.grace': 'The subscription ended on {d}. The diary will be locked in a few days unless it is renewed.',
+    'err.noSms': 'Sign-in by mobile code is not available. Please sign in with email and password.', 'err.subscription': 'The subscription has ended. The head of chamber can renew it on the account page.',
     'svc.title': 'Outsourced services', 'svc.new': 'New service', 'svc.edit': 'Edit service',
     'svc.sub': 'RTI, registry search and copies, registration, handwriting expert, counsel\'s opinion, process serving and more: give each job to someone, follow it up, and keep its fee in Accounts > Outsource.',
     'svc.subVendor': 'Jobs the chamber has given you. Update the status and write what you found or did.',
@@ -20,7 +26,7 @@ window.I18N = {
     'setup.chamber': 'Chamber name', 'setup.chamberPh': 'e.g. Sharma & Associates', 'setup.city': 'City', 'setup.name': 'Your name',
     'setup.pwNote': 'At least 8 characters.', 'setup.go': 'Create my account',
     'pw.title': 'Password', 'pw.current': 'Current password', 'pw.new': 'New password (at least 8 characters)', 'pw.done': 'Password changed.',
-    'team.title': 'Chamber team', 'team.sub': 'Everyone here signs in with their own email and password. Clients and outside professionals sign in with their mobile number instead.',
+    'team.title': 'Chamber team', 'team.sub': 'Everyone here signs in with their own email and password.',
     'team.add': 'Add a member', 'team.role': 'Role', 'team.pw': 'First password', 'team.pwNote': 'Give it to them; they can change it in Profile.',
     'team.addBtn': 'Add', 'team.added': 'Added.', 'team.off': 'switched off', 'team.disable': 'Switch off', 'team.enable': 'Switch on',
     'team.resetPw': 'New password', 'team.newPw': 'New password for this member (at least 8 characters):', 'team.pwSet': 'Password set.',
@@ -625,6 +631,12 @@ window.I18N = {
   },
 
   hi: {
+    'me.channelsReal': 'अनुस्मारक ऐप सूचना और ईमेल से आते हैं।',
+    'plat.newHere': 'नया चैंबर?', 'plat.register': 'पंजीकरण करें', 'plat.home': 'प्लान और मूल्य', 'plat.account': 'मेरा खाता',
+    'plat.subTitle': 'सदस्यता', 'plat.paidUntil': '{d} तक भुगतान किया गया।', 'plat.subNote': 'खाता पेज पर नवीनीकरण करें, प्लान बदलें, चैंबर का पूरा डेटा डाउनलोड करें या चैंबर हटाएँ।',
+    'plat.manage': 'सदस्यता और डेटा', 'plat.renew': 'नवीनीकरण',
+    'plat.ending': 'सदस्यता {d} को समाप्त होगी। डायरी चालू रखने के लिए नवीनीकरण करें।', 'plat.grace': 'सदस्यता {d} को समाप्त हो गई। नवीनीकरण न होने पर कुछ दिनों में डायरी बंद हो जाएगी।',
+    'err.noSms': 'मोबाइल कोड से साइन इन उपलब्ध नहीं है। कृपया ईमेल और पासवर्ड से साइन इन करें।', 'err.subscription': 'सदस्यता समाप्त हो गई है। चैंबर प्रमुख खाता पेज पर नवीनीकरण कर सकते हैं।',
     'svc.title': 'आउटसोर्स सेवाएँ', 'svc.new': 'नई सेवा', 'svc.edit': 'सेवा बदलें',
     'svc.sub': 'RTI, पंजीयन कार्यालय में खोज व प्रतिलिपि, दस्तावेज़ पंजीयन, हस्तलेख विशेषज्ञ, वरिष्ठ अधिवक्ता की राय, तामील आदि: हर कार्य किसी को सौंपें, उसकी प्रगति देखें, और शुल्क लेखा > आउटसोर्स में रखें।',
     'svc.subVendor': 'चैंबर द्वारा आपको सौंपे गए कार्य। स्थिति बदलें और जो मिला या किया वह लिखें।',
@@ -642,7 +654,7 @@ window.I18N = {
     'setup.chamber': 'चैंबर का नाम', 'setup.chamberPh': 'जैसे शर्मा एंड एसोसिएट्स', 'setup.city': 'शहर', 'setup.name': 'आपका नाम',
     'setup.pwNote': 'कम से कम 8 अक्षर।', 'setup.go': 'मेरा खाता बनाएँ',
     'pw.title': 'पासवर्ड', 'pw.current': 'वर्तमान पासवर्ड', 'pw.new': 'नया पासवर्ड (कम से कम 8 अक्षर)', 'pw.done': 'पासवर्ड बदल गया।',
-    'team.title': 'चैंबर की टीम', 'team.sub': 'यहाँ हर व्यक्ति अपने ईमेल और पासवर्ड से साइन इन करता है। मुवक्किल और बाहरी पेशेवर मोबाइल नंबर से।',
+    'team.title': 'चैंबर की टीम', 'team.sub': 'यहाँ हर व्यक्ति अपने ईमेल और पासवर्ड से साइन इन करता है।',
     'team.add': 'सदस्य जोड़ें', 'team.role': 'भूमिका', 'team.pw': 'पहला पासवर्ड', 'team.pwNote': 'उन्हें बता दें; वे प्रोफ़ाइल में बदल सकते हैं।',
     'team.addBtn': 'जोड़ें', 'team.added': 'जोड़ा गया।', 'team.off': 'बंद', 'team.disable': 'बंद करें', 'team.enable': 'चालू करें',
     'team.resetPw': 'नया पासवर्ड', 'team.newPw': 'इस सदस्य का नया पासवर्ड (कम से कम 8 अक्षर):', 'team.pwSet': 'पासवर्ड सेट हुआ।',

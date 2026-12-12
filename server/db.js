@@ -4,18 +4,54 @@
  * come back as plain strings (dateStrings), so nothing is shifted by time zones.
  */
 import mysql from 'mysql2/promise';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
-export const pool = mysql.createPool({
+const conn = (database, connectionLimit) => mysql.createPool({
   host: process.env.DB_HOST || 'localhost',
   port: Number(process.env.DB_PORT || 3306),
   user: process.env.DB_USER,
   password: process.env.DB_PASS,
-  database: process.env.DB_NAME || 'lawyers_diary',
+  database,
   waitForConnections: true,
-  connectionLimit: 8,
+  connectionLimit,
   dateStrings: true,
   charset: 'utf8mb4',
 });
+
+/*
+ * Production (PLATFORM=on): every subscribing chamber has a database of its own (ld_t_<id>), so one chamber's
+ * data can never be read with another's, and deleting a chamber is dropping its database. Each request runs
+ * inside the chamber's context (AsyncLocalStorage); `pool` below sends every query to that chamber's database.
+ * Fail-closed: in production a query with no chamber context throws instead of falling back to any database.
+ * Demo and single-chamber installs (PLATFORM off) keep one database, as before.
+ */
+export const PLATFORM = process.env.PLATFORM === 'on';
+export const tenantCtx = new AsyncLocalStorage();
+const single = PLATFORM ? null : conn(process.env.DB_NAME || 'lawyers_diary', 8);
+const tenantPools = new Map();
+export const tenantDb = (id) => `${process.env.TENANT_DB_PREFIX || 'ld_t_'}${Number(id)}`;
+export function tenantPool(id) {
+  if (!tenantPools.has(id)) tenantPools.set(id, conn(tenantDb(id), 3));
+  return tenantPools.get(id);
+}
+export async function closeTenantPool(id) {
+  const p = tenantPools.get(id);
+  tenantPools.delete(id);
+  if (p) await p.end().catch(() => {});
+}
+/** Run fn with this chamber's database as `pool`. */
+export const inTenant = (id, fn) => tenantCtx.run({ tenant: Number(id), pool: tenantPool(Number(id)) }, fn);
+export const currentTenant = () => (tenantCtx.getStore() || {}).tenant || null;
+function current() {
+  const s = tenantCtx.getStore();
+  if (s && s.pool) return s.pool;
+  if (single) return single;
+  throw new Error('no chamber context for a database query');
+}
+export const pool = {
+  query: (...a) => current().query(...a),
+  getConnection: () => current().getConnection(),
+};
 
 const T = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
 

@@ -45,8 +45,8 @@ export function totals(lines) {
 }
 
 export function mountBilling(app, d) {
-  const { pool, auth, wrap, bad, pro, audit, notify, loadCase, str, isDate, todayIST, upload, UPLOAD_DIR, getSettings, setSetting, STAFF, normPhone } = d;
-  const DIR = path.join(UPLOAD_DIR, 'billing');
+  const { pool, auth, wrap, bad, pro, audit, notify, loadCase, str, isDate, todayIST, upload, UP, getSettings, setSetting, STAFF, normPhone } = d;
+  const dir = () => path.join(UP(), 'billing');
   const canBill = (u) => u.role === 'senior' || u.role === 'clerk' || (['partner', 'junior'].includes(u.role) && Boolean(u.billing));
   const biller = wrap(async (req, res, next) => (canBill(req.user) ? next() : bad(res, 'noBilling', 403)));
   const head = wrap(async (req, res, next) => (req.user.role === 'senior' ? next() : bad(res, 'forbidden', 403)));
@@ -185,9 +185,9 @@ export function mountBilling(app, d) {
     let proof = null;
     if (req.file) {
       if (!/^(image\/(jpeg|png)|application\/pdf)$/.test(req.file.mimetype)) { drop(); return bad(res, 'badFile'); }
-      fs.mkdirSync(DIR, { recursive: true });
+      fs.mkdirSync(dir(), { recursive: true });
       proof = `${crypto.randomUUID()}${req.file.mimetype === 'application/pdf' ? '.pdf' : req.file.mimetype === 'image/png' ? '.png' : '.jpg'}`;
-      fs.renameSync(req.file.path, path.join(DIR, proof));
+      fs.renameSync(req.file.path, path.join(dir(), proof));
     }
     let receipt = null;
     const conn = await pool.getConnection();
@@ -279,7 +279,7 @@ export function mountBilling(app, d) {
     const a = l && await account({ id: 0, role: 'senior' }, { case: l.case_id, matter: l.matter_id });
     if (!a || !(await mayOpen(req.user, a.client_id)) || (req.user.role === 'client' && l.void)) return bad(res, 'notFound', 404);
     res.set('Content-Type', l.proof_mime).set('X-Content-Type-Options', 'nosniff');
-    fs.createReadStream(path.join(DIR, path.basename(l.proof_stored))).pipe(res);
+    fs.createReadStream(path.join(dir(), path.basename(l.proof_stored))).pipe(res);
   }));
 
 

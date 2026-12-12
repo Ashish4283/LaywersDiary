@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Register your chamber — The Lawyer's Diary</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#14254a">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css?v=1">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="logo" href="/home"><img src="/icons/icon.svg" alt="">The Lawyer's Diary</a>
+  <nav><a href="/home#pricing">Pricing</a><a href="/account">Already registered? Sign in</a></nav>
+</div></header>
+
+<main class="page"><div class="wrap narrow">
+  <h1>Register your chamber</h1>
+  <p class="muted">The diary is a paid service. After you register you pay the first month; your chamber is created as soon as the payment is checked, and you sign in with the email and password you choose here.</p>
+
+  <form class="form card" id="f" autocomplete="on" novalidate>
+    <h3>Your chamber</h3>
+    <label>Chamber or firm name<input name="chamber" required maxlength="160" placeholder="e.g. Sharma &amp; Associates"></label>
+    <div class="two"><label>City<input name="city" maxlength="80"></label><label>State<input name="state" maxlength="80"></label></div>
+    <label>Plan<select name="plan" id="plan"></select><small id="plan-note"></small></label>
+
+    <h3>You (head of chamber)</h3>
+    <label>Full name, as on the roll<input name="name" required maxlength="120" autocomplete="name"></label>
+    <div class="two"><label>Enrolment number<input name="enrolment" required maxlength="60" placeholder="e.g. CG/1234/2015"></label>
+      <label>State Bar Council<input name="bar_council" required maxlength="120" placeholder="e.g. State Bar Council of Chhattisgarh"></label></div>
+    <div class="two"><label>Email<input name="email" type="email" required autocomplete="email"></label>
+      <label>Mobile number<input name="phone" type="tel" inputmode="numeric" required placeholder="10 digits" autocomplete="tel"></label></div>
+    <label>Password<input name="password" type="password" required minlength="10" autocomplete="new-password"><small>At least 10 characters, with letters and numbers. You will use it to sign in to the diary.</small></label>
+
+    <h3>Agreements</h3>
+    <div class="docs">Please read these documents. They form your contract with us and are recorded with a fingerprint of the exact text when you register.
+      <ul id="docs"></ul></div>
+    <label class="check"><input type="checkbox" name="advocate"> <span>I am an advocate enrolled with the State Bar Council named above and entitled to practise, and the details I have given are true.</span></label>
+    <label class="check"><input type="checkbox" name="authority"> <span>I am authorised to bind the chamber or firm named above to this contract.</span></label>
+    <label class="check"><input type="checkbox" name="terms"> <span>I have read and accept the Terms of Service, the Privilege, Confidentiality and Data Processing Agreement, the Privacy Policy and the Subprocessors list, including the limitation of liability, the indemnity and arbitration.</span></label>
+    <label class="check"><input type="checkbox" name="ratings"> <span>I agree to the ratings and reviews system (Terms, section 12): people who have worked with my chamber may rate and review it, and I will not bring a claim against the Provider for honest ratings or reviews.</span></label>
+    <label class="check"><input type="checkbox" name="fiduciary"> <span>I understand that my chamber is the data fiduciary for my clients' personal data under the DPDP Act, 2023, and that I am responsible for the notices and consents it requires.</span></label>
+    <label class="check"><input type="checkbox" name="noguarantee"> <span>I understand the diary is a tool, not legal advice, and that I must check every date against the court's cause list and order sheet; the Provider is not responsible for a missed date or deadline.</span></label>
+    <p class="err" id="err" role="alert"></p>
+    <button class="btn primary" type="submit" id="go">Register and continue to payment</button>
+  </form>
+</div></main>
+
+<script src="/site.js?v=1"></script>
+<script src="/register.js?v=1"></script>
+</body>
+</html>

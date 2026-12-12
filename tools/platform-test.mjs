@@ -1,0 +1,114 @@
+// Production-platform check (PLATFORM=on): register, pay, admin verifies, the chamber is created, two chambers stay apart,
+// the subscription locks the diary when it runs out, export, and permanent deletion.
+// Needs an administrator made first:  ADMIN_PASSWORD=... node server/make-admin.js admin@example.com
+// Run:  ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD=... node tools/platform-test.mjs http://127.0.0.1:4199
+const BASE = process.argv[2] || 'http://127.0.0.1:4199';
+let passed = 0, failed = 0;
+const ok = (cond, msg) => { if (cond) passed++; else failed++; console.log(`${cond ? '  ok  ' : '  FAIL'} ${msg}`); };
+function session() {
+  const jar = new Map();
+  const f = async (method, path, body, raw = false) => {
+    const headers = { 'X-Diary': '1' };
+    if (jar.size) headers.Cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    if (body !== undefined && !(body instanceof FormData)) headers['Content-Type'] = 'application/json';
+    const r = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body) });
+    for (const set of r.headers.getSetCookie()) { const [nv] = set.split(';'); const i = nv.indexOf('='); const k = nv.slice(0, i), v = nv.slice(i + 1); if (v) jar.set(k, v); else jar.delete(k); }
+    if (raw) return { status: r.status, buf: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') };
+    const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : await r.text();
+    return { status: r.status, data };
+  };
+  f.jar = jar;
+  return f;
+}
+const n = Date.now().toString().slice(-6);
+const info = (await session()('GET', '/api/platform/info')).data;
+ok(info.plans.length === 3 && info.docs.length === 4, 'public info: 3 plans, 4 documents to accept');
+const seen = Object.fromEntries(info.docs.map((d) => [d.id, d.sha256]));
+const decl = { advocate: true, authority: true, terms: true, ratings: true, fiduciary: true, noguarantee: true };
+const reg = (s, who, extra = {}) => s('POST', '/api/platform/register', { chamber: `${who} Chambers ${n}`, city: 'Raipur', state: 'Chhattisgarh', plan: 'pro2', name: `Adv. ${who}`,
+  enrolment: `CG/${n}/2015`, bar_council: 'State Bar Council of Chhattisgarh', email: `${who.toLowerCase()}${n}@example.com`, phone: `9${n}111`.slice(0, 10), password: 'Strong-pass-123', declarations: decl, seen, ...extra });
+
+const A = session(), B = session(), admin = session(), anon = session();
+ok((await reg(anon, 'X', { declarations: { ...decl, ratings: false } })).data.error === 'legalConfirm', 'registration refused without the ratings consent');
+ok((await reg(anon, 'X', { seen: { ...seen, terms: 'x' } })).data.error === 'legalChanged', 'registration refused if the terms shown are not the current text');
+ok((await reg(anon, 'X', { password: 'short' })).data.error === 'weakPassword10', 'weak password refused');
+ok((await reg(A, 'Alpha')).status === 200, 'Alpha registers');
+ok((await reg(B, 'Beta', { phone: `8${n}222`.slice(0, 10) })).status === 200, 'Beta registers');
+ok((await reg(anon, 'Alpha')).data.error === 'taken', 'same email cannot register twice');
+let me = (await A('GET', '/api/platform/me')).data;
+ok(me.account.status === 'pending' && !me.account.active, 'Alpha waits for payment, no chamber yet');
+// no use of the diary before paying
+ok((await anon('POST', '/api/auth/login', { email: `alpha${n}@example.com`, password: 'Strong-pass-123' })).status === 401, 'cannot sign in to the diary before paying');
+
+// admin and prices
+ok((await admin('POST', '/api/platform/login', { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD })).status === 200, 'administrator signs in');
+ok((await A('GET', '/api/platform/admin')).status === 403, 'a chamber cannot open administration');
+ok((await admin('PUT', '/api/platform/admin/settings', { upi_vpa: 'creative4ai@upi', upi_name: 'Creative4AI', price_pro2: '1499' })).status === 200, 'admin sets UPI and price');
+const upi = (await A('GET', '/api/platform/upi?plan=pro2&months=1')).data;
+ok(upi.amount === 1499 && upi.qr && upi.qr.startsWith('data:image/png') && upi.link.includes('am=1499.00'), 'UPI QR for ₹1499');
+
+// payment
+ok((await A('POST', '/api/platform/payments', { plan: 'pro2', months: 1, method: 'upi', reference: `UTR${n}A1` })).status === 200, 'Alpha submits UPI reference');
+ok((await A('POST', '/api/platform/payments', { plan: 'pro2', months: 1, method: 'upi', reference: `UTR${n}A2` })).data.error === 'paymentPending', 'only one payment waiting at a time');
+ok((await B('POST', '/api/platform/payments', { plan: 'pro2', months: 1, method: 'upi', reference: `UTR${n}A1` })).data.error === 'refUsed', 'a reference cannot be reused by another chamber');
+ok((await B('POST', '/api/platform/payments', { plan: 'pro', months: 3, method: 'bank', reference: `UTR${n}B1` })).status === 200, 'Beta pays by bank for 3 months');
+const pend = (await admin('GET', '/api/platform/admin')).data.payments.filter((p) => p.status === 'submitted');
+const pa = pend.find((p) => p.reference === `UTR${n}A1`), pb = pend.find((p) => p.reference === `UTR${n}B1`);
+ok(pa && pb && pb.amount === 99900 * 3, 'admin sees both payments with the right amounts');
+const va = await admin('POST', `/api/platform/admin/payments/${pa.id}`, { decision: 'verify' });
+ok(va.status === 200 && va.data.tenant_id, `Alpha verified: chamber database created (t${va.data.tenant_id})`);
+ok((await admin('POST', `/api/platform/admin/payments/${pb.id}`, { decision: 'verify' })).status === 200, 'Beta verified');
+me = (await A('GET', '/api/platform/me')).data;
+ok(me.account.status === 'active' && me.subscription.ok, `Alpha active until ${me.account.paid_until}`);
+
+// the diary itself
+const a = session(), b = session();
+ok((await a('POST', '/api/auth/login', { email: `alpha${n}@example.com`, password: 'Strong-pass-123' })).status === 200, 'Alpha signs in to the diary with the registration password');
+ok((await b('POST', '/api/auth/login', { email: `beta${n}@example.com`, password: 'Strong-pass-123' })).status === 200, 'Beta signs in');
+const am = (await a('GET', '/api/me')).data;
+ok(am.user.role === 'senior' && am.chamber.name === `Alpha Chambers ${n}` && am.plan === 'pro2' && am.subscription.ok, 'Alpha is head of their own chamber, plan Pro 2');
+ok((await b('GET', '/api/me')).data.plan === 'pro', 'Beta is on Pro');
+const lg = (await a('GET', '/api/legal')).data;
+ok(lg.complete && lg.docs.every((d) => !d.required || d.current), 'the agreements accepted at registration carry into the chamber (no second acceptance)');
+const ca = await a('POST', '/api/cases', { case_no: `CS ${n}/2026`, court: 'Civil Judge, Raipur', petitioner: 'Secret Client A', respondent: 'Opponent', case_type: 'Civil suit', lawyer_id: am.user.id });
+ok(ca.status === 200, 'Alpha adds a case');
+const fd = new FormData(); fd.append('file', new Blob(['%PDF-1.4 private alpha document'], { type: 'application/pdf' }), 'alpha.pdf'); fd.append('title', 'Plaint');
+const up = await a('POST', `/api/cases/${ca.data.id}/documents`, fd);
+ok(up.status === 200, `Alpha uploads a document (${up.status} ${JSON.stringify(up.data).slice(0, 80)})`);
+const bc = (await b('GET', '/api/cases')).data.cases;
+ok(Array.isArray(bc) && bc.length === 0, 'Beta sees none of Alpha\'s cases (separate databases)');
+ok((await b('GET', `/api/cases/${ca.data.id}`)).status === 404, 'Beta cannot open Alpha\'s case by number');
+// cookies from one chamber cannot be mixed with another's
+const forged = session(); forged.jar.set('ld_t', a.jar.get('ld_t').replace(/^\d+/, (x) => String(Number(x) + 10_000_000)));
+ok((await forged('GET', '/api/me')).status === 401, 'an altered chamber cookie (pointing at another chamber) is refused');
+const onlyOld = session(); onlyOld.jar.set('ld_session', a.jar.get('ld_session'));
+ok((await onlyOld('GET', '/api/me')).status === 401, 'the old-style session cookie alone gives no access in production');
+const tm = await a('POST', '/api/team', { role: 'clerk', name: 'Alpha Clerk', email: `clerk${n}@example.com`, password: 'Clerk-pass-123' });
+ok(tm.status === 200, 'Alpha adds a clerk');
+ok((await b('POST', '/api/team', { role: 'clerk', name: 'Dup', email: `clerk${n}@example.com`, password: 'Clerk-pass-123' })).data.error === 'taken', 'the clerk\'s email cannot be reused by another chamber');
+const c = session();
+ok((await c('POST', '/api/auth/login', { email: `clerk${n}@example.com`, password: 'Clerk-pass-123' })).status === 200 && (await c('GET', '/api/cases')).data.cases.length === 1, 'the clerk signs in to Alpha and sees Alpha\'s case');
+ok((await anon('POST', '/api/auth/otp/send', { phone: '9000000002' })).data.error === 'noSms', 'no mobile-code sign-in in production');
+ok((await a('POST', '/api/services', { kind: 'rti', title: 'Test RTI', details: { filed_on: '2026-12-01' } })).status === 200, 'services work in a chamber');
+
+// export
+const z = await A('GET', '/api/platform/export', undefined, true);
+ok(z.status === 200 && z.type === 'application/zip' && z.buf.includes(Buffer.from('data/cases.json')) && z.buf.includes(Buffer.from('Secret Client A')) && z.buf.includes(Buffer.from('private alpha document')), `export zip has the data and the file (${z.buf.length} bytes)`);
+ok(!z.buf.includes(Buffer.from('scrypt$')), 'export has no password hashes');
+
+// (expiry is checked separately: the runner moves Beta's paid date into the past, see platform-expiry check)
+
+// deletion
+ok((await A('POST', '/api/platform/delete', { confirm: 'wrong', password: 'Strong-pass-123' })).data.error === 'confirmName', 'deletion needs the chamber name');
+ok((await A('POST', '/api/platform/delete', { confirm: `Alpha Chambers ${n}`, password: 'nope' })).data.error === 'badPassword', 'deletion needs the password');
+const del = await A('POST', '/api/platform/delete', { confirm: `alpha chambers ${n}`, password: 'Strong-pass-123' });
+ok(del.status === 200 && del.data.tables >= 25 && del.data.files >= 1, `Alpha deleted: ${del.data.tables} tables, ${del.data.files} files`);
+ok((await a('GET', '/api/cases')).status >= 401, 'Alpha\'s old diary session no longer works');
+ok((await session()('POST', '/api/auth/login', { email: `alpha${n}@example.com`, password: 'Strong-pass-123' })).status === 401, 'Alpha can no longer sign in');
+ok((await session()('POST', '/api/auth/login', { email: `clerk${n}@example.com`, password: 'Clerk-pass-123' })).status === 401, 'Alpha\'s clerk can no longer sign in');
+ok((await session()('POST', '/api/platform/login', { email: `alpha${n}@example.com`, password: 'Strong-pass-123' })).status === 401, 'Alpha\'s account sign-in is gone');
+ok((await b('GET', '/api/cases')).status === 200, 'Beta is unaffected');
+ok((await reg(session(), 'Alpha')).status === 200, 'the email is free to register again');
+console.log(`\n${passed} passed, ${failed} failed`);
+console.log(`BETA_EMAIL=beta${n}@example.com`);
+process.exit(failed ? 1 : 0);

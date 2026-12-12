@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { tenantCtx } from './db.js';
 
 const run = (cmd, args, opts = {}) => new Promise((resolve, reject) => {
   execFile(cmd, args, { timeout: 120_000, maxBuffer: 8 * 1024 * 1024, ...opts }, (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr })) : resolve(stdout)));
@@ -159,7 +160,9 @@ export async function buildPdf(pages, info, workDir) {
 const QUEUE = [];
 let busy = false;
 export function enqueue(job) {
-  QUEUE.push(job);
+  // a job runs in the chamber that queued it (production: each chamber has its own database)
+  const st = tenantCtx.getStore();
+  QUEUE.push(st ? () => tenantCtx.run(st, job) : job);
   pump();
 }
 async function pump() {

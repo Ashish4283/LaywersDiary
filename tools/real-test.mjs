@@ -66,7 +66,7 @@ ok((await head('POST', '/api/services', { kind: 'nope', title: 'x' })).status ==
 
 // the outside person signs in with their mobile and sees only their job
 const otp = (await vendor('POST', '/api/auth/otp/send', { phone: '9000000003' })).data;
-ok(otp.sent, 'vendor gets a sign-in code');
+ok(otp.error === 'noSms', 'no mobile-code sign-in outside the demo (there is no SMS)');
 if (otp.demoCode) {
   ok((await vendor('POST', '/api/auth/otp/verify', { phone: '9000000003', code: otp.demoCode })).status === 200, 'vendor signed in');
   const vj = (await vendor('GET', '/api/services')).data.jobs;
