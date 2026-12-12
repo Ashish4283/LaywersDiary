@@ -1502,13 +1502,30 @@
   const draftItem = (d) => `<li><a href="#/draft/${d.id}"><span class="dl-ic">${icon('draft')}</span>
       <span><b>${esc(d.title)}</b><small>${esc(d.case_no)} · ${d.lang === 'hi' ? 'हिंदी' : 'English'} · ${esc(d.updated_by_name || '')} · ${ago(d.updated_at)}</small></span></a></li>`;
 
+  /* Law by subject: the statutes for each kind of matter in this country, their key provisions and the official text */
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest && e.target.closest('[data-lawmap]');
+    if (!b) return;
+    let r;
+    try { r = await api('GET', '/api/lawmap'); } catch (x) { toast(x.message); return; }
+    modal(t('lm.title'), `<p class="small muted">${t('lm.intro')}</p>
+      <input type="search" id="lm-q" placeholder="${t('lm.search')}" class="lm-q">
+      <div class="lm">${r.subjects.map((sj) => `<details class="lm-s" data-txt="${esc((sj.name + ' ' + sj.acts.map((a) => a.name + ' ' + a.key.join(' ')).join(' ')).toLowerCase())}"><summary><b>${esc(sj.name)}</b> <small class="muted">${sj.acts.length}</small></summary>
+        ${sj.note ? `<p class="small warn-txt">${esc(sj.note)}</p>` : ''}
+        ${sj.acts.map((a) => `<div class="lm-a"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(a.name)}</b></a>${a.cite ? ` <small class="muted">${esc(a.cite)}</small>` : ''}
+          <ul>${a.key.map((k) => `<li>${esc(k)}</li>`).join('')}</ul>${a.note ? `<p class="tiny muted">${esc(a.note)}</p>` : ''}</div>`).join('')}</details>`).join('')}</div>
+      <p class="tiny muted">${t('lm.disclaimer')}</p>`, { wide: true });
+    const q = $('#lm-q');
+    if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); $$('.lm-s').forEach((d) => { const hit = !v || d.dataset.txt.includes(v); d.hidden = !hit; d.open = Boolean(v && hit); }); };
+  });
+
   /* United States / United Kingdom: that country's templates make a first draft from the case; then the usual editor, checks and approval */
   async function renderIntlDrafts(v) {
     v.innerHTML = `<div class="loading">${t('loading')}</div>`;
     const [tp, saved] = await Promise.all([api('GET', '/api/intl-templates'), api('GET', '/api/drafts')]);
     const cats = [...new Set(tp.templates.map((x) => x.cat))];
     const stChip = (d) => (d.status === 'approved' ? chip(t('chk.approved'), 'ok') : d.status === 'checked' ? chip(t('chk.checked'), 'blue') : '');
-    v.innerHTML = `<div class="desk"><section class="desk-head"><div class="dh-text"><h2>${t('desk.title')}</h2><p>${esc(t('intl.sub'))}</p></div></section>
+    v.innerHTML = `<div class="desk"><section class="desk-head"><div class="dh-text"><h2>${t('desk.title')}</h2><p>${esc(t('intl.sub'))}</p></div><button type="button" class="btn sm" data-lawmap>${icon('book')}${t('lm.btn')}</button></section>
       <div class="desk-grid"><section class="card desk-start"><header><h3>${icon('draft')}${t('desk.start')}</h3><small class="muted">${t('desk.nTpl', { n: tp.templates.length })}</small></header>
         <div class="tpl-list">${cats.map((c) => `<h4 class="tp-h">${esc(c)}</h4>${tp.templates.filter((x) => x.cat === c).map((x) => `<button type="button" class="tpl-row" data-it="${esc(x.id)}">${icon('draft')}<span><b>${esc(x.title)}</b></span></button>`).join('')}`).join('')}</div></section>
       <section class="card"><header><h3>${icon('doc')}${t('intl.saved')}</h3></header>${saved.drafts.length ? `<ul class="draft-list">${saved.drafts.map((d) => `<li><a href="#/draft/${d.id}"><span class="dl-ic">${icon('draft')}</span>
@@ -1576,7 +1593,7 @@
       const actList = (sj.acts.length ? sj.acts : acts.map((a) => a.id)).map((id) => acts.find((a) => a.id === id)).filter(Boolean);
       v.innerHTML = `<div class="desk">
         <section class="desk-head">
-          <div class="dh-text"><h2>${t('desk.title')}</h2><p>${t('desk.sub')}</p></div>
+          <div class="dh-text"><h2>${t('desk.title')}</h2><p>${t('desk.sub')}</p></div><button type="button" class="btn sm" data-lawmap>${icon('book')}${t('lm.btn')}</button>
           <label class="subject"><span>${t('desk.subject')}</span>
             <select id="subject">${SUBJECTS.map((x) => `<option value="${x.key}" ${x.key === key ? 'selected' : ''}>${esc(t(`subj.${x.key}`))}</option>`).join('')}</select></label>
         </section>

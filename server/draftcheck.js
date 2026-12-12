@@ -5,6 +5,7 @@
  *   warn:  must be looked at and accepted by the person approving (judgments cited, blanks left, unknown dates)
  *   info:  shown for confirmation (amounts written in the draft)
  */
+import { staleLaw } from './lawmap.js';
 import * as lib from './library.js';
 
 const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -151,6 +152,8 @@ export function checkDraft(rawText, c, known = {}) {
     add('info', 'amount', `Amount ${clean(m[0])}: confirm it against the papers.`, around(text, m.index, m[0].length));
   }
 
+  // laws that have been replaced
+  for (const x of staleLaw(known.region || 'india', text)) add('warn', 'replaced', `${clean(x.quote)} has been replaced by ${x.by}. Use it only if the matter arose before that, or under the transitional provisions.`, x.quote);
   const counts = { error: 0, warn: 0, info: 0 };
   for (const x of f) counts[x.level] += 1;
   const order = { error: 0, warn: 1, info: 2 };

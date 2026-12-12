@@ -832,6 +832,8 @@ SPECS = {
                  asOn='25 December 2023 (Gazette of India); in force from 1 July 2024',
                  source='Text as published in the Gazette of India, Extraordinary, Part II, Section 1, No. 54 of 25 December 2023.',
                  note='Replaces the Code of Criminal Procedure, 1973 from 1 July 2024; matters pending on that date continue under the old Code (section 531).'),
+    'coa': dict(kind='ic', file='The_Companies_Act_2013.PDF', id='coa', title='The Companies Act, 2013', short='Companies Act',
+                hi='कंपनी अधिनियम, 2013', act='Act No. 18 of 2013'),
 }
 for _k, _spec in SPECS.items():
     BUILDERS[_k] = (lambda sp: (lambda: india_code_act(sp) if sp['kind'] == 'ic' else gazette_act(sp)))(_spec)

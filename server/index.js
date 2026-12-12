@@ -35,6 +35,7 @@ import { notify, runReminders, startReminderClock, nextCourtDay, vapidPublicKey,
 import { zone } from './util.js';
 import { mountMailout } from './mailout.js';
 import { checkDraft, VERIFY_SYSTEM, parseVerify } from './draftcheck.js';
+import { promptBlock, lawMapFor } from './lawmap.js';
 import { mountConnector, ensureConnector } from './connector.js';
 import { intlList, buildIntl } from './templates-intl.js';
 import { REGION, regionInfo, validZone } from './region.js';
@@ -824,6 +825,7 @@ app.get('/api/availability', auth(...STAFF), wrap(async (req, res) => {
 /* ---------------------------------------------- law library and drafting (pro) --- */
 const withTemplates = (r) => ({ ...r, results: r.results.map((x) => ({ ...x, templates: templatesFor(x.id) })) });
 app.get('/api/library', auth(...STAFF), pro, (req, res) => res.json({ acts: lib.acts() }));
+app.get('/api/lawmap', auth(...STAFF), pro, (req, res) => res.json({ region: REGION.id, subjects: lawMapFor(REGION.id) }));
 app.get('/api/library/search', auth(...STAFF), pro, (req, res) => {
   const acts = String(req.query.acts || '').split(',').filter((a) => /^[a-z]{2,6}$/.test(a)).slice(0, 12);
   res.json(withTemplates(lib.search(str(req.query.q, 200), { limit: 25, act: /^[a-z]{2,6}$/.test(String(req.query.act || '')) ? req.query.act : null, acts })));
@@ -988,9 +990,10 @@ app.post('/api/drafts/:id/aicheck', auth(...STAFF), pro3, wrap(async (req, res) 
 ${x.ocr}
 >>>`)].filter(Boolean).join('\n');
   try {
+    const law = promptBlock(REGION.id, [c.case_type, c.court, record.slice(0, 3000), String(text || '').slice(0, 6000)].join(' '));
     const { text: out, usage } = await complete(pick.cfg, pick.key, VERIFY_SYSTEM, `THE CASE RECORD:
 ${record}
-
+${law ? `\n${law}\n` : ''}
 THE DRAFT:
 <<<
 ${text.slice(0, 60_000)}
@@ -2074,12 +2077,23 @@ async function aiRecord(u, c, pick, kind, usage) {
     input: usage.input, output: usage.output, cost: pick.source === 'included' ? costMicro(pick.cfg.model, usage) : 0 }).catch((e) => console.warn('[diary] ai spend:', e.message));
 }
 // a piece of a draft: written from the advocate's instruction, or the selected text rewritten
-const AI_SYSTEM = (lang) => `You help an advocate in Chhattisgarh, India, write court drafts (petitions, applications, replies, affidavits, notices).
+const AI_COMMON = `Use only the facts you are given. Where a fact, date, amount or name is missing, leave a blank like [______] - never invent one, and never add a year, number or place that you were not given.
+Do not cite any judgment or case. Cite a statute, section or rule only if it appears in the material given to you (the LAW THAT MAY APPLY list counts), and never one that list says was replaced.
+Reply with the text to go into the draft only: no headings you were not asked for, no commentary, no markdown (no asterisks or #).`;
+const AI_SYSTEM = (lang) => (REGION.id === 'us'
+  ? `You help an attorney in the United States write legal documents (complaints, motions, declarations, letters, agreements).
+Write in formal American legal English. Follow US practice: refer to "the Court", "Plaintiff" and "Defendant", use numbered paragraphs where the document uses them, and follow the court's local rules when given.
+${AI_COMMON}`
+  : REGION.id === 'uk'
+    ? `You help a solicitor or barrister in England and Wales write legal documents (letters before claim, particulars of claim, witness statements, applications, client letters).
+Write in formal British English. Follow the Civil Procedure Rules and their practice directions: refer to "the Court", "the Claimant" and "the Defendant", use numbered paragraphs, and keep witness statements in the witness's own words.
+${AI_COMMON}`
+    : `You help an advocate in India write court drafts (petitions, applications, replies, affidavits, notices).
 Write in formal ${lang === 'hi' ? 'Hindi (Devanagari), as used in the courts of Chhattisgarh, with the standard legal terms (वादी, प्रतिवादी, आवेदक, अनावेदक, माननीय न्यायालय, यथास्थिति, स्थगन, शपथ-पत्र, अनुतोष)' : 'Indian court English'}.
 Follow Indian drafting style: never address the judge as "Your Honor"; write "It is most respectfully submitted that", "this Hon'ble Court", "the humble applicant", and numbered paragraphs where the draft uses them.
 Use only the facts you are given. Where a fact, date, amount or name is missing, leave a blank like [______] - never invent one, and never add a year, number or place that you were not given.
-Do not cite any judgment, and do not cite a section or rule unless it already appears in the material given to you.
-Reply with the text to go into the draft only: no headings you were not asked for, no commentary, no markdown (no asterisks or #).`;
+Do not cite any judgment. Cite a section, rule or Act only if it appears in the material given to you (the LAW THAT MAY APPLY list counts), and never one that list says was replaced.
+Reply with the text to go into the draft only: no headings you were not asked for, no commentary, no markdown (no asterisks or #).`);
 app.post('/api/ai/draft', auth(...STAFF), pro3, wrap(async (req, res) => {
   const u = req.user, b = req.body || {};
   if (limited(`ai:${u.id}`, 60, 60 * 60_000)) return bad(res, 'tooMany', 429);
@@ -2109,7 +2123,8 @@ app.post('/api/ai/draft', auth(...STAFF), pro3, wrap(async (req, res) => {
     b.title ? `This draft: ${str(b.title, 200)}.` : '',
     draft ? `The draft so far:\n${fence(draft)}` : '',
     action === 'rewrite' ? `Rewrite this part of the draft${instruction ? ` (${instruction})` : ' in better, formal court language, keeping every fact'}:\n${fence(selected)}`
-      : `Write the following, to go into the draft: ${instruction}`].filter(Boolean).join('\n\n');
+      : `Write the following, to go into the draft: ${instruction}`,
+    promptBlock(REGION.id, [c.case_type, c.court, b.title, instruction, selected, draft.slice(0, 4000)].join(' '))].filter(Boolean).join('\n\n');
   try {
     const { text, usage } = await complete(cfg, key, AI_SYSTEM(lang), user);
     const pname = source === 'included' ? 'Claude (included in Pro 3)' : PROVIDERS[cfg.provider].name;

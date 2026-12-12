@@ -135,6 +135,11 @@ ok(apv.status === 200 && (await a('GET', `/api/drafts/${dr.data.id}`)).data.draf
 const ch = await a('PATCH', `/api/drafts/${dr.data.id}`, { body: '<p>changed</p>' });
 ok(ch.data.status === 'draft' && (await a('GET', `/api/drafts/${dr.data.id}`)).data.draft.status === 'draft', 'changing the draft withdraws the approval');
 ok((await b('POST', `/api/drafts/${dr.data.id}/check`, { text: good })).status === 404, 'Beta cannot check Alpha\'s draft');
+const ckOld = await a('POST', `/api/drafts/${dr.data.id}/check`, { text: `${good}\nThe workman raised a dispute under the Industrial Disputes Act, 1947.` });
+ok(ckOld.data.check.own.findings.some((x) => x.code === 'replaced' && /Industrial Relations Code/.test(x.text)), 'check flags a replaced law (Industrial Disputes Act → IR Code)');
+const lm = await a('GET', '/api/lawmap');
+ok(lm.status === 200 && lm.data.subjects.some((x) => x.id === 'labour') && lm.data.subjects.some((x) => x.id === 'societies') && !JSON.stringify(lm.data).includes('"words"'), 'law by subject: India subjects, no internals');
+await a('POST', `/api/drafts/${dr.data.id}/check`, { text: good });
 
 // Claude included in Pro 3 (the server runs with LAWSAP_AI_KEY=test-key, LAWSAP_AI_BASE pointing at the fake below,
 // and LAWSAP_AI_MONTH_TOKENS=5000; the fake answers every request with 1,500 + 500 tokens)
