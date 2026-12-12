@@ -35,6 +35,7 @@ import { notify, runReminders, startReminderClock, nextCourtDay, vapidPublicKey,
 import { zone } from './util.js';
 import { mountMailout } from './mailout.js';
 import { checkDraft, VERIFY_SYSTEM, parseVerify } from './draftcheck.js';
+import { mountConnector, ensureConnector } from './connector.js';
 import { REGION, regionInfo, validZone } from './region.js';
 import { todayIST, addDays, daysBetween, weekday, isDate, isTime, str, verifyPassword, hashPassword, signSession, readSession, parseCookies, PURPOSES, STAGES } from './util.js';
 
@@ -2100,6 +2101,19 @@ app.post('/api/ai/draft', auth(...STAFF), pro3, wrap(async (req, res) => {
   } catch (e) { aiErr(res, e); }
 }));
 
+/* ----------------------------------------- the LawSap connector for AI apps --- */
+const conn = PLATFORM && process.env.APP_URL ? mountConnector(app, { PORT, limited }) : null;
+app.get('/api/connector', auth(...STAFF), wrap(async (req, res) => {
+  if (!conn) return res.json({ on: false });
+  res.json({ on: true, url: `${String(process.env.APP_URL).replace(/\/+$/, '')}/mcp`, connections: await conn.connections(curTenant(), req.user.id) });
+}));
+app.delete('/api/connector/:client', auth(...STAFF), wrap(async (req, res) => {
+  if (!conn) return bad(res, 'notFound', 404);
+  await conn.disconnect(curTenant(), req.user.id, req.params.client);
+  await audit(req.user.id, 'connector.disconnect', String(req.params.client).slice(0, 100));
+  res.json({ ok: true });
+}));
+
 /* ------------------------------------------------------------------ start --- */
 app.use('/api', (req, res) => bad(res, 'notFound', 404));
 app.use((err, req, res, next) => {
@@ -2111,6 +2125,7 @@ app.use((err, req, res, next) => {
 
 if (PLATFORM) {
   await ensurePlatform();
+  await ensureConnector();
   for (const t of await activeTenants()) await inTenant(t, () => ensureSchema());
   await syncMailAliases(UPLOAD_DIR).then((n) => n && console.log(`[diary] chamber email addresses: ${n}`)).catch((e) => console.warn('[diary] mail aliases:', e.message));
 } else { await ensureSchema(); singleTz = await chamberTz(); }

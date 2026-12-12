@@ -176,6 +176,59 @@ if (process.env.AI_MOCK_PORT) {
   fake.close();
 }
 
+// the LawSap connector for AI apps: discovery, app registration, sign-in with PKCE, tokens, and tools acting as the person
+if (process.env.CONNECTOR_TEST) {
+  const crypto = await import('node:crypto');
+  const pr = await (await fetch(`${BASE}/.well-known/oauth-protected-resource`)).json();
+  const as = await (await fetch(`${BASE}/.well-known/oauth-authorization-server`)).json();
+  ok(pr.resource.endsWith('/mcp') && as.code_challenge_methods_supported.includes('S256') && as.registration_endpoint, 'connector discovery documents');
+  const noTok = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) });
+  ok(noTok.status === 401 && (noTok.headers.get('www-authenticate') || '').includes('resource_metadata'), 'without a token the connector asks the app to sign in');
+  const redirect = 'https://claude.ai/api/mcp/auth_callback';
+  const reg = await (await fetch(`${BASE}/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: [redirect] }) })).json();
+  ok(/^lawsap-/.test(reg.client_id), 'an AI app registers itself');
+  const verifier = crypto.randomBytes(40).toString('base64url'), challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const q = { response_type: 'code', client_id: reg.client_id, redirect_uri: redirect, state: 'st1', code_challenge: challenge, code_challenge_method: 'S256' };
+  ok((await fetch(`${BASE}/oauth/authorize?${new URLSearchParams({ ...q, redirect_uri: 'https://evil.example/cb' })}`)).status === 400, 'an unregistered return address is refused');
+  const pg = await fetch(`${BASE}/oauth/authorize?${new URLSearchParams(q)}`);
+  ok(pg.status === 200 && (await pg.text()).includes('cannot approve a draft'), 'the sign-in page says what the app may do');
+  const wrong = await fetch(`${BASE}/oauth/authorize`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ ...q, email: `alpha${n}@example.com`, password: 'nope-nope' }) });
+  ok(wrong.status === 401, 'a wrong password gives no code');
+  const yes = await fetch(`${BASE}/oauth/authorize`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ ...q, email: `alpha${n}@example.com`, password: 'Strong-pass-123' }) });
+  const loc = new URL(yes.headers.get('location') || 'https://x/');
+  ok(yes.status === 302 && loc.origin + loc.pathname === redirect && loc.searchParams.get('state') === 'st1' && loc.searchParams.get('code'), 'signing in sends the app back with a code');
+  const tok = (b) => fetch(`${BASE}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(b) });
+  const code = loc.searchParams.get('code');
+  ok((await tok({ grant_type: 'authorization_code', code, client_id: reg.client_id, redirect_uri: redirect, code_verifier: 'x'.repeat(50) })).status === 400, 'a wrong PKCE verifier is refused');
+  const t1 = await (await tok({ grant_type: 'authorization_code', code, client_id: reg.client_id, redirect_uri: redirect, code_verifier: verifier })).json();
+  ok(Boolean(t1.access_token), 'a failed PKCE attempt does not use up the code');
+  const yes2 = await fetch(`${BASE}/oauth/authorize`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ ...q, email: `alpha${n}@example.com`, password: 'Strong-pass-123' }) });
+  const code2 = new URL(yes2.headers.get('location')).searchParams.get('code');
+  const t2 = await (await tok({ grant_type: 'authorization_code', code: code2, client_id: reg.client_id, redirect_uri: redirect, code_verifier: verifier })).json();
+  ok(t2.access_token && t2.refresh_token, 'the code becomes a token');
+  ok((await tok({ grant_type: 'authorization_code', code: code2, client_id: reg.client_id, redirect_uri: redirect, code_verifier: verifier })).status === 400, 'a code cannot be used twice');
+  const mcp = (body, token = t2.access_token) => fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) }).then((r) => r.json());
+  const init = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+  ok(init.result.protocolVersion === '2025-06-18' && init.result.capabilities.tools, 'the connector starts a session');
+  const tl = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  ok(tl.result.tools.length === 9 && tl.result.tools.every((x) => x.inputSchema), `the connector offers ${tl.result.tools.length} tools`);
+  const call = async (name, args) => { const r = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args } }); return { err: r.result.isError, data: (() => { try { return JSON.parse(r.result.content[0].text); } catch { return r.result.content[0].text; } })() }; };
+  const lc = await call('lawsap_list_cases', {});
+  ok(!lc.err && lc.data.some((x) => x.case_no === `CS ${n}/2026`), 'the AI app lists Alpha\'s cases');
+  const sv = await call('lawsap_save_draft', { case_id: ca.data.id, title: 'Reply from Claude', text: `CS ${n}/2026\nSecret Client A versus Opponent\nUnder Section 9999 of BNS.` });
+  ok(!sv.err && sv.data.draft_id, `the AI app saves a draft to the case (${JSON.stringify(sv.data).slice(0, 80)})`);
+  const cd = await call('lawsap_check_draft', { draft_id: sv.data.draft_id });
+  ok(!cd.err && cd.data.findings.some((x) => x.code === 'noCite'), 'and LawSap\'s check catches the false section');
+  ok((await call('lawsap_get_case', { case_id: 999999 })).err, 'a case the person cannot see is refused');
+  const conns = (await a('GET', '/api/connector')).data;
+  ok(conns.on && conns.connections.length === 1 && conns.connections[0].name === 'Claude', 'Alpha sees the connected app in Profile');
+  const rf = await (await tok({ grant_type: 'refresh_token', refresh_token: t2.refresh_token, client_id: reg.client_id })).json();
+  ok(rf.access_token && (await tok({ grant_type: 'refresh_token', refresh_token: t2.refresh_token, client_id: reg.client_id })).status === 400, 'a refresh token gives a new pair, once');
+  await a('DELETE', `/api/connector/${encodeURIComponent(reg.client_id)}`);
+  const after = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rf.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  ok(after.status === 401, 'after disconnecting, the app\'s token no longer works');
+}
+
 // export
 const z = await A('GET', '/api/platform/export', undefined, true);
 ok(z.status === 200 && z.type === 'application/zip' && z.buf.includes(Buffer.from('data/cases.json')) && z.buf.includes(Buffer.from('Secret Client A')) && z.buf.includes(Buffer.from('private alpha document')), `export zip has the data and the file (${z.buf.length} bytes)`);

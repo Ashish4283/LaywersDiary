@@ -4880,6 +4880,22 @@
     draw(r.region);
   }
 
+  // the LawSap connector: use LawSap from your own Claude (or ChatGPT Business, or the Gemini app where offered)
+  async function drawConnCard(el) {
+    if (!el) return;
+    const r = await api('GET', '/api/connector').catch(() => ({ on: false }));
+    if (!r.on) return;
+    el.hidden = false;
+    el.innerHTML = `<header><h3>${icon('swap')}${t('conn.title')}</h3></header><p class="small">${t('conn.intro')}</p>
+      <label>${t('conn.url')}<div class="two"><input readonly value="${esc(r.url)}" id="conn-url"><button type="button" class="btn sm" id="conn-copy">${t('conn.copy')}</button></div></label>
+      <ol class="small conn-steps"><li>${t('conn.s1')}</li><li>${t('conn.s2')}</li><li>${t('conn.s3')}</li></ol>
+      <p class="tiny muted">${t('conn.note')}</p>
+      <h4>${t('conn.mine')}</h4>${r.connections.length ? `<ul class="ai-usage">${r.connections.map((x) => `<li><b>${esc(x.name)}</b> · ${t('conn.since', { d: fTime(isoOf(x.since)) })}${x.last_used ? ` · ${t('conn.used', { d: fTime(isoOf(x.last_used)) })}` : ''}
+        <button type="button" class="btn sm ghost" data-disc="${esc(x.client_id)}">${t('conn.disconnect')}</button></li>`).join('')}</ul>` : `<p class="small muted">${t('conn.none')}</p>`}`;
+    $('#conn-copy', el).onclick = () => { navigator.clipboard?.writeText(r.url); toast(t('conn.copied')); };
+    $$('[data-disc]', el).forEach((b) => { b.onclick = async () => { if (!confirm(t('conn.discConfirm'))) return; await api('DELETE', `/api/connector/${encodeURIComponent(b.dataset.disc)}`); drawConnCard(el); }; });
+  }
+
   // Pro 3: the advocate's own AI for drafting. The key is typed once and never shown again, to anyone.
   async function drawAiCard(el) {
     if (!el) return;
@@ -5051,7 +5067,7 @@
             <label>${t('pw.new')}<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
             <div class="row-end"><button class="btn sm">${t('a.save')}</button></div></form>
         </section>` : ''}
-        ${isStaff() ? '<section class="card span2 ai-card" id="ai-card"></section>' : ''}
+        ${isStaff() ? '<section class="card span2 ai-card" id="ai-card"></section><section class="card span2" id="conn-card" hidden></section>' : ''}
         ${isStaff() ? '<section class="card span2 legal-card" id="legal-card"></section>' : ''}
         ${isClient() ? `<section class="card span2" id="privacy">
           <header><h3>${icon('shield')}${t('me.privacy')}</h3><span class="muted small">${t('me.consentOn', { d: c.at ? ago(c.at) : '—' })}</span></header>
@@ -5085,6 +5101,7 @@
       try { await api('POST', '/api/me/password', { current: f.current.value, password: f.password.value }); f.reset(); toast(t('pw.done')); } catch (x) { toast(x.message); }
     };
     drawAiCard($('#ai-card', v));
+    drawConnCard($('#conn-card', v));
     drawLegal($('#legal-card', v));
     const fe = $('#f-enrol');
     if (fe) fe.onsubmit = async (e) => {
