@@ -416,6 +416,23 @@ const TABLES = [
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
   ) ${T}`,
   // outsourced services beyond photos and copies: RTI, registry search, handwriting expert, registration... (server/services.js)
+  // every email sent from the diary: who sent which files to whom, the exact text, and what happened
+  `CREATE TABLE IF NOT EXISTS emails (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    case_id INT DEFAULT NULL,
+    sent_by INT NOT NULL,
+    from_addr VARCHAR(190) NOT NULL,
+    reply_to VARCHAR(190) DEFAULT NULL,
+    recipients TEXT NOT NULL,
+    subject VARCHAR(250) NOT NULL,
+    message TEXT,
+    files TEXT NOT NULL,
+    status VARCHAR(12) NOT NULL,
+    error VARCHAR(300) DEFAULT NULL,
+    message_id VARCHAR(250) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX ix_case (case_id), INDEX ix_by (sent_by)
+  ) ${T}`,
   `CREATE TABLE IF NOT EXISTS service_jobs (
     id INT AUTO_INCREMENT PRIMARY KEY,
     kind VARCHAR(24) NOT NULL,
@@ -515,7 +532,7 @@ export async function ensureSchema() {
 }
 
 export const ALL_TABLES = ['users', 'cases', 'hearings', 'deadlines', 'documents', 'messages', 'notifications',
-  'push_subs', 'consents', 'data_requests', 'handovers', 'away', 'drafts', 'spot_sets', 'ai_settings', 'bill_items', 'bill_done', 'payouts', 'matters', 'invoices', 'bill_lines', 'legal_acceptances', 'copy_requests', 'copy_offices', 'copy_templates', 'copy_favs', 'service_jobs', 'settings', 'audit', 'feedback'];
+  'push_subs', 'consents', 'data_requests', 'handovers', 'away', 'drafts', 'spot_sets', 'ai_settings', 'bill_items', 'bill_done', 'payouts', 'matters', 'invoices', 'bill_lines', 'legal_acceptances', 'copy_requests', 'copy_offices', 'copy_templates', 'copy_favs', 'service_jobs', 'emails', 'settings', 'audit', 'feedback'];
 
 /** Chamber settings as an object; defaults for anything not set. */
 export const SETTING_DEFAULTS = { plan: 'pro3', chamber_name: '', chamber_address: '', city: '', city_hi: '', state: '', state_hi: '' };

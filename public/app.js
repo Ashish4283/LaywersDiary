@@ -277,6 +277,84 @@
     return '';
   };
 
+  /* --------------------------------------------------------- email documents --- */
+  // One window for every "Email" button: choose the files of the case, tick the people, add any other address,
+  // check the words, send. The chamber's own address sends it; replies come to the sender. Every email is recorded.
+  async function emailDialog(caseId, pick = []) {
+    let r, cs;
+    try { [r, cs] = await Promise.all([api('GET', `/api/email/recipients?case=${caseId}`), api('GET', `/api/cases/${caseId}`)]); } catch (x) { toast(x.message); return; }
+    const docs = cs.documents || [];
+    const chosen = new Set(pick.map(Number).filter(Boolean));
+    if (!chosen.size && docs.length === 1) chosen.add(docs[0].id);
+    const person = (p, kind, on) => `<label class="check mail-person"><input type="checkbox" name="u" value="${p.id}" ${on ? 'checked' : ''}><span><b>${esc(p.name)}</b> <small>${esc(p.email)}${kind ? ` · ${kind}` : ''}</small></span></label>`;
+    const c = cs.case || {};
+    const { el, close } = modal(t('mail.title'), `<form class="form mail-form" id="f-mail">
+      <p class="mail-from">${icon('mail')}<span>${t('mail.from')} <b>${esc(r.from.name)}</b> &lt;${esc(r.from.address || '—')}&gt;<br><small>${t('mail.replyTo', { e: esc(r.me.email || r.from.address || '') })}</small></span></p>
+      <fieldset><legend>${t('mail.files')}</legend>
+        <div class="mail-files">${docs.map((d) => `<label class="check"><input type="checkbox" name="d" value="${d.id}" data-size="${d.size}" ${chosen.has(d.id) ? 'checked' : ''}><span>${icon(String(d.mime || '').startsWith('image') ? 'img' : 'doc')} <b>${esc(d.title)}</b> <small>${esc(d.file_name)} · ${size(d.size)}</small></span></label>`).join('') || `<p class="muted">${t('case.noDocs')}</p>`}</div>
+        <small class="muted" id="mail-size"></small></fieldset>
+      <fieldset><legend>${t('mail.to')}</legend>
+        ${r.client.length ? `<p class="mail-group">${t('mail.client')}</p>${r.client.map((p) => person(p, '', true)).join('')}` : `<p class="small muted">${t('mail.noClientEmail')}</p>`}
+        ${r.team.length ? `<p class="mail-group">${t('mail.team')}</p>${r.team.map((p) => person(p, esc(p.title || ''), false)).join('')}` : ''}
+        <label>${t('mail.others')}<input name="extra" type="text" inputmode="email" placeholder="${t('mail.othersPh')}" autocomplete="off"></label>
+        <p class="small warn-text" id="mail-warn" hidden>${t('mail.outsideWarn')}</p></fieldset>
+      <label>${t('mail.subject')}<input name="subject" maxlength="200" required></label>
+      <label>${t('mail.message')}<textarea name="message" rows="5" maxlength="5000"></textarea></label>
+      <p class="small muted">${t('mail.recorded')}</p>
+      <p class="err" id="mail-err" role="alert"></p>
+      <div class="row-end"><button type="button" class="btn ghost" data-close>${t('a.cancel')}</button><button class="btn primary" id="mail-go">${icon('send')}${t('mail.sendBtn')}</button></div>
+    </form>`, { wide: true });
+    const f = $('#f-mail', el);
+    const sel = () => $$('input[name=d]:checked', f);
+    const firstName = (r.client[0] && r.client[0].name.split(' ')[0]) || '';
+    const refresh = () => {
+      const list = sel(), bytes = list.reduce((n, x) => n + Number(x.dataset.size || 0), 0);
+      $('#mail-size', el).textContent = list.length ? t('mail.sizeLine', { n: list.length, s: size(bytes), max: r.max_mb }) : '';
+      $('#mail-size', el).classList.toggle('warn-text', bytes > r.max_mb * 1048576);
+      if (!f.subject.dataset.touched) {
+        const first = docs.find((d) => String(d.id) === (list[0] && list[0].value));
+        f.subject.value = first ? `${first.title}${list.length > 1 ? ` + ${list.length - 1}` : ''} — ${c.case_no || ''}`.trim() : '';
+      }
+    };
+    f.subject.oninput = () => { f.subject.dataset.touched = '1'; };
+    f.message.value = t('mail.defaultMsg', { name: firstName, chamber: r.from.name, me: S.me.user.name });
+    $$('input[name=d]', f).forEach((x) => { x.onchange = refresh; });
+    f.extra.oninput = () => { $('#mail-warn', el).hidden = !f.extra.value.trim(); };
+    refresh();
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const err = $('#mail-err', el); err.textContent = '';
+      const body = { case_id: caseId, documents: sel().map((x) => Number(x.value)), users: $$('input[name=u]:checked', f).map((x) => Number(x.value)),
+        extra: f.extra.value.split(/[\s,;]+/).filter(Boolean), subject: f.subject.value.trim(), message: f.message.value.trim() };
+      if (!body.documents.length) { err.textContent = t('err.emailNoFiles'); return; }
+      if (!body.users.length && !body.extra.length) { err.textContent = t('err.emailNoRecipients'); return; }
+      $('#mail-go', el).disabled = true;
+      try { const x = await api('POST', '/api/email/send', body); close(); toast(t('mail.sent', { n: x.to.length })); drawMailLog(caseId); }
+      catch (x) { err.textContent = x.message; $('#mail-go', el).disabled = false; drawMailLog(caseId); }
+    };
+  }
+  async function drawMailLog(caseId) {
+    const el = document.getElementById('mail-log');
+    if (!el || Number(el.dataset.case) !== Number(caseId)) return;
+    let r;
+    try { r = await api('GET', `/api/email/log?case=${caseId}`); } catch { el.hidden = true; return; }
+    const who = (x) => x.recipients.map((p) => `<span class="mail-chip ${p.kind}" title="${esc(p.email)}">${esc(p.name || p.email)}</span>`).join('');
+    el.innerHTML = `<header><h3>${icon('mail')}${t('mail.logTitle')}</h3><span class="muted small">${t('mail.logCount', { n: r.emails.length })}</span></header>
+      ${r.emails.length ? `<ul class="mail-list">${r.emails.map((x) => `<li class="${x.status}">
+        <div class="mail-top"><b>${esc(x.subject)}</b>${x.status === 'sent' ? chip(t('mail.stSent'), 'ok') : chip(t('mail.stFailed'), 'danger')}</div>
+        <div class="mail-meta">${t('mail.byOn', { name: esc(x.sent_by_name || '—'), d: fTime(x.created_at) })}</div>
+        <div class="mail-to">${t('mail.toLabel')} ${who(x)}</div>
+        <div class="mail-att">${x.files.map((fl) => `<a href="/api/documents/${fl.id}" target="_blank" rel="noopener" title="SHA-256 ${esc(fl.sha256)}">${icon('doc')}${esc(fl.name)}</a>`).join('')}</div>
+        ${x.message ? `<details><summary>${t('mail.showMsg')}</summary><pre class="mail-body">${esc(x.message)}</pre></details>` : ''}
+        ${x.error ? `<p class="small warn-text">${esc(x.error)}</p>` : ''}</li>`).join('')}</ul>` : `<p class="muted small">${t('mail.logEmpty')}</p>`}`;
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mail]');
+    if (!b || !b.dataset.case) return;
+    e.preventDefault();
+    emailDialog(Number(b.dataset.case), String(b.dataset.mail || '').split(',').filter(Boolean));
+  });
+
   /* ------------------------------------------------------------------ login --- */
   async function renderLogin() {
     if (S.me) return go(home());
@@ -1234,6 +1312,7 @@
           <section class="card">
             <header><h3>${icon('doc')}${t('case.docs')}</h3><span class="muted small">${t('case.docsCount', { n: r.documents.length })}</span></header>
             <div class="doc-tools">${isStaff() && S.me.user.billing ? `<a class="btn sm" href="#/account/case/${c.id}">${icon('wallet')}${t('bill.caseAcc')}</a>` : ''}${isStaff() ? `<a class="btn sm ${isPro2() ? 'primary' : ''}" href="#/scan/${c.id}">${icon('camera')}${t('docs.scan')}${isPro2() ? '' : ' <i class="pro-tag">PRO 2</i>'}</a>${isPro2() ? `<a class="btn sm" href="#/spot/${c.id}">${icon('pin')}${t('spot.button')}</a>` : ''}` : ''}
+              ${isStaff() && r.documents.length ? `<button type="button" class="btn sm" data-mail="" data-case="${c.id}">${icon('mail')}${t('mail.sendDocs')}</button>` : ''}
               ${isPro2() || isStaff() ? `<a class="btn sm" href="#/docs/${c.id}">${icon('doc')}${t('docs.title')}${isPro2() ? '' : ' <i class="pro-tag">PRO 2</i>'}</a>` : ''}</div>
             ${r.documents.length ? [...folders].sort((a, b) => (b[0] ? hmap.get(b[0]).hearing_date : '') .localeCompare(a[0] ? hmap.get(a[0]).hearing_date : '')).map(([k, list]) => `<div class="folder">
               <h4>${icon('cases')}${k ? t('case.folderHearing', { d: fDate(hmap.get(k).hearing_date) }) : t('case.folderGeneral')}</h4>
@@ -1242,7 +1321,8 @@
                 <span class="doc-main"><b>${esc(d.title)}</b><small>${esc(d.file_name)} · ${size(d.size)} · ${esc(d.uploaded_by_name || '')} · ${fDate(d.created_at)}</small></span>
                 ${canEdit ? `<button class="toggle ${d.shared ? 'on' : ''}" data-share="${d.id}" title="${t('case.shareTip')}">${d.shared ? t('case.shared') : t('case.private')}</button>` : d.uploaded_by_role === 'client' ? chip(t('case.yourUpload'), 'slate') : ''}
                 <a class="icon-btn" href="/api/documents/${d.id}" target="_blank" rel="noopener" title="${t('a.view')}">${icon('eye')}</a>
-                <a class="icon-btn" href="/api/documents/${d.id}?download=1" title="${t('a.download')}">${icon('download')}</a></li>`).join('')}</ul></div>`).join('')
+                <a class="icon-btn" href="/api/documents/${d.id}?download=1" title="${t('a.download')}">${icon('download')}</a>
+                ${isStaff() ? `<button type="button" class="icon-btn" data-mail="${d.id}" data-case="${c.id}" title="${t('mail.send')}">${icon('mail')}</button>` : ''}</li>`).join('')}</ul></div>`).join('')
               : `<p class="muted">${t('case.noDocs')}</p>`}
             <form class="upload" id="f-up">
               <label class="file">${icon('upload')}<span id="file-label">${t('case.choose')}</span><input type="file" name="file" required accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.txt,.odt,.xls,.xlsx"></label>
@@ -1253,6 +1333,7 @@
             </form>
             ${isClient() ? `<p class="muted small">${t('case.clientUploadNote')}</p>` : ''}
           </section>
+          ${isStaff() ? `<section class="card mail-log" id="mail-log" data-case="${c.id}"></section>` : ''}
 
           ${isStaff() ? `<section class="card case-drafts">
             <header><h3>${icon('draft')}${t('case.drafts')}<i class="pro-tag">PRO</i></h3>${isPro() ? `<button class="btn sm primary" id="new-draft">${icon('plus')}${t('drafts.new')}</button>` : ''}</header>
@@ -1315,6 +1396,7 @@
       toast(on ? t('case.nowShared') : t('case.nowPrivate'));
       renderCase(id);
     }; });
+    if (isStaff()) drawMailLog(c.id);
     const fileIn = $('#f-up [type=file]');
     fileIn.onchange = () => { $('#file-label').textContent = fileIn.files[0] ? fileIn.files[0].name : t('case.choose'); };
     $('#f-up').onsubmit = async (e) => {
@@ -1974,6 +2056,7 @@
         <td data-l="${t('docs.c.captured')}" class="cap">${when}${p0 && Number.isFinite(p0.lat) ? `<small>${icon('pin')}${mapLink(p0)}</small>` : ''}</td>
         <td data-l="${t('docs.c.client')}">${edit ? `<button type="button" class="toggle ${d.shared ? 'on' : ''}" data-share>${d.shared ? t('case.shared') : t('case.private')}</button>` : '—'}</td>
         <td class="acts">${d.status === 'ready' ? `<div class="acts-g"><a class="icon-btn" href="/api/documents/${d.id}" target="_blank" rel="noopener" title="${t('a.view')}">${icon('eye')}</a>
+          ${isStaff() ? `<button type="button" class="icon-btn" data-mail="${d.id}" data-case="${caseId}" title="${t('mail.send')}">${icon('mail')}</button>` : ''}
           <a class="icon-btn" href="/api/documents/${d.id}?download=1" title="${t('a.download')}">${icon('download')}</a>
           <button type="button" class="icon-btn" data-verify title="${t('docs.verify')}">${icon('shield')}</button>
           ${d.exhibit && MERGEABLE.includes(d.mime) ? `<a class="icon-btn" href="/api/documents/${d.id}/stamped" target="_blank" rel="noopener" title="${t('docs.stamped', { m: esc(d.exhibit) })}">${icon('stamp')}</a>` : ''}
@@ -2060,6 +2143,7 @@
           $('.sheet-body', m.el).innerHTML = `<div class="book-done"><p class="ok-txt">${icon('check')}${t('book.done', { n: res.pages + res.indexPages, k: ids.length - res.skipped.length })}</p>
             ${res.skipped.length ? `<p class="small muted">${t('book.skipped', { list: res.skipped.map(esc).join(', ') })}</p>` : ''}
             <div class="row-end"><a class="btn" href="/api/documents/${res.id}?download=1">${icon('download')}${t('a.download')}</a>
+              <button type="button" class="btn" data-mail="${res.id}" data-case="${caseId}">${icon('mail')}${t('mail.send')}</button>
               <a class="btn primary" href="/api/documents/${res.id}" target="_blank" rel="noopener">${icon('eye')}${t('book.open')}</a></div></div>`;
           renderDocs(caseId);
         } catch (x) { toast(x.message); btn.disabled = false; }
@@ -2873,7 +2957,7 @@
         if (k === 'place' && edit) return `<button type="button" class="btn sm ghost" data-act="place">${icon('pin')}${t('spot.setPlace')}</button>`;
         if (k === 'report') {
           return `${edit ? `<button type="button" class="btn sm ${rep ? 'ghost' : 'primary'}" data-act="report" ${st.r.photos.some((p) => !p.meta.left_out) ? '' : 'disabled'}>${icon('doc')}${t(rep ? 'spot.remake' : 'spot.make')}</button>` : ''}
-            ${rep ? `<a class="btn sm" href="/api/documents/${rep.id}" target="_blank" rel="noopener">${icon('eye')}${t('spot.openReport')}</a><small class="mono">SHA-256 ${rep.sha256}</small>` : ''}
+            ${rep ? `<a class="btn sm" href="/api/documents/${rep.id}" target="_blank" rel="noopener">${icon('eye')}${t('spot.openReport')}</a>${isStaff() && st.r.set.case_id ? `<button type="button" class="btn sm" data-mail="${rep.id}" data-case="${st.r.set.case_id}">${icon('mail')}${t('mail.send')}</button>` : ''}<small class="mono">SHA-256 ${rep.sha256}</small>` : ''}
             ${rep && rep.independent && st.r.set.case_id ? `<small class="warn-txt">${t('det.remake')}</small>` : ''}`;
         }
         if ((k === 'signedA' || k === 'expertB') && rep) return `<a class="btn sm ghost" href="/api/documents/${rep.id}" target="_blank" rel="noopener">${icon('eye')}${t('spot.openCert')}</a>`;

@@ -93,6 +93,28 @@ const c = session();
 ok((await c('POST', '/api/auth/login', { email: `clerk${n}@example.com`, password: 'Clerk-pass-123' })).status === 200 && (await c('GET', '/api/cases')).data.cases.length === 1, 'the clerk signs in to Alpha and sees Alpha\'s case');
 ok((await anon('POST', '/api/auth/otp/send', { phone: '9000000002' })).data.error === 'noSms', 'no mobile-code sign-in in production');
 ok((await a('POST', '/api/services', { kind: 'rti', title: 'Test RTI', details: { filed_on: '2026-12-01' } })).status === 200, 'services work in a chamber');
+// email from the chamber's own address (the server runs with MAIL_DOMAIN and MAIL_TRANSPORT=json for this test)
+const am2 = (await a('GET', '/api/me')).data;
+if (am2.chamber.email) {
+  ok(/^alpha-\d+@/.test(am2.chamber.email), `Alpha's chamber has its own address (${am2.chamber.email})`);
+  ok((await b('GET', '/api/me')).data.chamber.email !== am2.chamber.email, 'Beta has a different address');
+  const rc = (await a('GET', `/api/email/recipients?case=${ca.data.id}`)).data;
+  ok(rc.from.address === am2.chamber.email && rc.team.some((p) => p.email === `clerk${n}@example.com`), 'the email window offers the chamber address and the clerk');
+  const docId = up.data.id || up.data.document?.id;
+  const sent = await a('POST', '/api/email/send', { case_id: ca.data.id, documents: [docId], users: rc.team.map((p) => p.id), extra: ['outside.counsel@example.org'], subject: 'Plaint for review', message: 'Please review.' });
+  ok(sent.status === 200 && sent.data.to.length === 2, `Alpha emails the plaint to the clerk and an outside address (${sent.status} ${JSON.stringify(sent.data).slice(0, 90)})`);
+  const lg2 = (await a('GET', `/api/email/log?case=${ca.data.id}`)).data.emails;
+  ok(lg2.length === 1 && lg2[0].status === 'sent' && lg2[0].files[0].sha256.length === 64 && lg2[0].recipients.length === 2 && lg2[0].from_addr === am2.chamber.email, 'the email is recorded: sender, recipients, file fingerprint');
+  ok((await c('GET', `/api/email/log?case=${ca.data.id}`)).data.emails.length === 1, 'the clerk sees the record on the case');
+  ok((await a('POST', '/api/email/send', { case_id: ca.data.id, documents: [docId], extra: ['not-an-address'] })).data.error === 'emailBadAddress', 'a bad address is refused');
+  ok((await a('POST', '/api/email/send', { case_id: ca.data.id, documents: [docId] })).data.error === 'emailNoRecipients', 'an email needs a recipient');
+  ok((await b('POST', '/api/email/send', { case_id: ca.data.id, documents: [docId], extra: ['x@example.org'] })).status === 404, 'Beta cannot email Alpha\'s documents');
+  if (process.env.MAIL_ALIASES_FILE) {
+    const fs = await import('node:fs');
+    const lines = fs.readFileSync(process.env.MAIL_ALIASES_FILE, 'utf8');
+    ok(lines.includes(`${am2.chamber.email}: alpha${n}@example.com`), 'the mail server list forwards Alpha\'s address to the head of chamber');
+  }
+}
 
 // export
 const z = await A('GET', '/api/platform/export', undefined, true);

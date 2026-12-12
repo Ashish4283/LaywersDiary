@@ -90,6 +90,9 @@ const TABLES = [
     ip VARCHAR(64) DEFAULT NULL, at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
   ) ${T}`,
   // who heads the chamber: an advocate, a legal consultant, or a manager acting for the chamber or firm
+  // each chamber's own email address on this portal's domain (local part only, e.g. sharma-associates)
+  "ALTER TABLE tenants ADD COLUMN IF NOT EXISTS mail_local VARCHAR(60) DEFAULT NULL",
+  "ALTER TABLE tenants ADD UNIQUE INDEX IF NOT EXISTS uq_mail_local (mail_local)",
   "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS head_type VARCHAR(12) NOT NULL DEFAULT 'advocate'",
 ];
 // the head of chamber need not be an advocate; only an advocate gives an enrolment number and Bar Council
@@ -98,6 +101,41 @@ const HEAD_TITLE = { advocate: 'Head of chamber', consultant: 'Head of chamber (
 
 export async function ensurePlatform() {
   for (const sql of TABLES) await ppool.query(sql);
+}
+
+/* ---------------------------------------------------------- chamber email addresses --- */
+// Each chamber sends from <name>@<MAIL_DOMAIN> (lawsap.in, lawsap.com or lawsap.online). The portal writes the list of
+// addresses and where mail to them goes (the head of chamber) to <state dir>/mail-aliases; the root job
+// lawsap-mail-sync loads it into the mail server. The portal itself never touches the mail server.
+const MAIL_DOMAIN = process.env.MAIL_DOMAIN || '';
+const RESERVED = new Set(['mailer', 'postmaster', 'admin', 'administrator', 'support', 'info', 'billing', 'noreply', 'no-reply', 'abuse', 'security', 'root', 'hostmaster', 'webmaster', 'lawsap', 'help', 'sales', 'legal']);
+const slugify = (x) => String(x || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/g, '') || 'chamber';
+async function freeLocal(name) {
+  const base = slugify(name.replace(/\b(chambers?|advocates?|associates|law offices?|llp|ltd)\b/gi, '').trim() || name);
+  for (let i = 1; i < 500; i += 1) {
+    const cand = i === 1 ? base : `${base.slice(0, 26)}-${i}`;
+    if (RESERVED.has(cand)) continue;
+    const [[x]] = await ppool.query('SELECT id FROM tenants WHERE mail_local = ?', [cand]);
+    if (!x) return cand;
+  }
+  return `chamber-${crypto.randomBytes(3).toString('hex')}`;
+}
+export const chamberEmail = (local) => (local && MAIL_DOMAIN ? `${local}@${MAIL_DOMAIN}` : null);
+/** give every live chamber an address (new ones, and any made before addresses existed), and write the list */
+export async function syncMailAliases(uploadBase) {
+  if (!MAIL_DOMAIN || !uploadBase) return 0;
+  const [rows] = await ppool.query(`SELECT t.id, t.mail_local, a.email, a.chamber FROM tenants t JOIN accounts a ON a.id = t.account_id
+    WHERE t.dropped_at IS NULL AND a.status = 'active' ORDER BY t.id`);
+  for (const r of rows) {
+    if (!r.mail_local) { r.mail_local = await freeLocal(r.chamber); await ppool.query('UPDATE tenants SET mail_local = ? WHERE id = ?', [r.mail_local, r.id]); }
+    await inTenant(r.id, () => setSetting('chamber_email', chamberEmail(r.mail_local))).catch(() => {});
+  }
+  const file = path.join(path.dirname(uploadBase), 'mail-aliases');
+  const text = rows.filter((r) => /^[^\s@]+@[^\s@]+$/.test(r.email)).map((r) => `${r.mail_local}@${MAIL_DOMAIN}: ${r.email}`).join('\n');
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, text ? `${text}\n` : '');
+  fs.renameSync(tmp, file);
+  return rows.length;
 }
 export async function psettings() {
   const [rows] = await ppool.query('SELECT k, v FROM psettings');
@@ -294,6 +332,7 @@ export function mountPlatform(app, d) {
     await ppool.query(`UPDATE accounts SET status = 'deleted', deleted_at = NOW(), password_hash = '!', phone = NULL, city = NULL, state = NULL,
       tenant_id = NULL, email = CONCAT('deleted-', id, '-', email) WHERE id = ?`, [a.id]);
     await plog(a.id, 'delete', `${a.chamber}: ${tables} tables, ${files} files`, req.ip);
+    await syncMailAliases(UPLOAD_BASE).catch((e) => console.warn('[diary] mail aliases:', e.message));
     clearAcct(res);
     res.append('Set-Cookie', 'ld_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0');
     res.append('Set-Cookie', `${TEN}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`);
@@ -339,6 +378,7 @@ export function mountPlatform(app, d) {
     await ppool.query("UPDATE accounts SET status = 'active', plan = ?, paid_until = ?, tenant_id = ?, activated_at = COALESCE(activated_at, NOW()) WHERE id = ?", [p.plan, to, tenantId, a.id]);
     await ppool.query("UPDATE payments SET status = 'verified', period_from = ?, period_to = ?, decided_at = NOW(), decided_by = ? WHERE id = ?", [from, to, req.acct.id, p.id]);
     await plog(req.acct.id, 'admin.verify', `payment ${p.id}: ${a.chamber} until ${to}`, req.ip);
+    await syncMailAliases(UPLOAD_BASE).catch((e) => console.warn('[diary] mail aliases:', e.message));
     res.json({ ok: true, paid_until: to, tenant_id: tenantId });
   }));
   // an administrator may suspend an account (Terms s.15) and restore it
@@ -347,6 +387,7 @@ export function mountPlatform(app, d) {
     if (!['active', 'suspended'].includes(st)) return bad(res, 'missingFields');
     const [r] = await ppool.query("UPDATE accounts SET status = ? WHERE id = ? AND is_admin = 0 AND tenant_id IS NOT NULL AND status IN ('active','suspended')", [st, Number(req.params.id)]);
     if (!r.affectedRows) return bad(res, 'notFound', 404);
+    await syncMailAliases(UPLOAD_BASE).catch(() => {});
     await plog(req.acct.id, `admin.${st}`, `account ${req.params.id}`, req.ip);
     res.json({ ok: true });
   }));

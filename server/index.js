@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import multer from 'multer';
 import { pool, ensureSchema, audit, getSettings, setSetting, PLATFORM, tenantCtx, tenantPool, inTenant } from './db.js';
-import { mountPlatform, ensurePlatform, subscription, tenantCookie, readTenant, loginTenant, emailTaken, addLogin, activeTenants, tenantUploads, ppool } from './platform.js';
+import { mountPlatform, ensurePlatform, subscription, tenantCookie, readTenant, loginTenant, emailTaken, addLogin, activeTenants, tenantUploads, ppool, syncMailAliases } from './platform.js';
 import * as lib from './library.js';
 import { buildPdf, enqueue, sha256, ocrAvailable, queueLength } from './scan.js';
 import { paperBook, stampedCopy, markText, mergeable } from './bundle.js';
@@ -33,6 +33,7 @@ import { draftingContext, bestFreeDays } from './drafting.js';
 import { seedDemo, isEmpty, DEMO_LOGINS, CONSENT_VERSION, DEMO_PASSWORD } from './seed.js';
 import { notify, runReminders, startReminderClock, nextCourtDay, vapidPublicKey, sendPush, latestConsent, leadIds, deskIds, awayConflicts, M } from './notify.js';
 import { zone } from './util.js';
+import { mountMailout } from './mailout.js';
 import { REGION, regionInfo, validZone } from './region.js';
 import { todayIST, addDays, daysBetween, weekday, isDate, isTime, str, verifyPassword, hashPassword, signSession, readSession, parseCookies, PURPOSES, STAGES } from './util.js';
 
@@ -339,7 +340,7 @@ app.get('/api/me', auth(), wrap(async (req, res) => {
   const out = {
     user: pub(u), today: todayIST(), nextCourtDay: nextCourtDay(todayIST()), unread, consent,
     needsConsent: u.role === 'client' && (!consent || consent.version !== CONSENT_VERSION || !consent.docs),
-    vapidKey: vapidPublicKey(), demo: DEMO, plan: s.plan, chamber: { name: s.chamber_name, timezone: validZone(s.timezone) ? s.timezone : REGION.tz },
+    vapidKey: vapidPublicKey(), demo: DEMO, plan: s.plan, chamber: { name: s.chamber_name, email: s.chamber_email || null, timezone: validZone(s.timezone) ? s.timezone : REGION.tz },
     region: regionInfo(),
     subscription: PLATFORM && STAFF.includes(u.role) ? await subCached(req.ctx.tenant) : null,
   };
@@ -1115,14 +1116,14 @@ app.post('/api/cases/:id/documents', auth(), upload.single('file'), wrap(async (
   fs.renameSync(req.file.path, path.join(UP(), String(c.id), stored));
   const title = str(req.body.title, 200) || req.file.originalname.replace(/\.[^.]+$/, '');
   const fileHash = sha256(fs.readFileSync(path.join(UP(), String(c.id), stored)));
-  await pool.query(`INSERT INTO documents (case_id, hearing_id, title, file_name, stored, mime, size, shared, uploaded_by, folder, seq, doc_date, sha256)
+  const [insDoc] = await pool.query(`INSERT INTO documents (case_id, hearing_id, title, file_name, stored, mime, size, shared, uploaded_by, folder, seq, doc_date, sha256)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   [c.id, hearingId, title, str(req.file.originalname, 200), stored, ALLOWED[ext], req.file.size, shared, u.id,
     FOLDERS.includes(req.body.folder) ? req.body.folder : 'other', await nextSeq(c.id), isDate(req.body.doc_date) ? req.body.doc_date : null, fileHash]);
   await audit(u.id, 'doc.upload', title, c.id);
   if (client) await notify([c.lawyer_id], (lang) => M.clientUpload(lang, c, title, u.name), { kind: 'document', link: `#/case/${c.id}` });
   else if (shared && c.client_id) await notify([c.client_id], (lang) => M.docShared(lang, c, title), { kind: 'document', link: `#/case/${c.id}` });
-  res.json({ ok: true });
+  res.json({ ok: true, id: insDoc.insertId });
 }));
 
 /** May this person open the document, and where is its file? A document of a case, or of an independent capture (no case yet). */
@@ -1861,6 +1862,7 @@ const plat = PLATFORM ? mountPlatform(app, { wrap, bad, csrf, limited, UPLOAD_BA
 
 /* ------------------------------------------------- outsourced services --- */
 mountServices(app, { pool, auth, wrap, bad, audit, notify, loadCase, str, isDate, addDays, todayIST, normPhone, STAFF, LEADS });
+mountMailout(app, { pool, auth, wrap, bad, str, audit, loadCase, docAccess, getSettings, STAFF, DEMO });
 
 /* -------------------------------------------------------- AI for drafting --- */
 // Each advocate's own AI provider and key (Pro 3). The key goes in once and is never sent back to anyone.
@@ -1968,6 +1970,7 @@ app.use((err, req, res, next) => {
 if (PLATFORM) {
   await ensurePlatform();
   for (const t of await activeTenants()) await inTenant(t, () => ensureSchema());
+  await syncMailAliases(UPLOAD_DIR).then((n) => n && console.log(`[diary] chamber email addresses: ${n}`)).catch((e) => console.warn('[diary] mail aliases:', e.message));
 } else { await ensureSchema(); singleTz = await chamberTz(); }
 if (!PLATFORM && DEMO && await isEmpty()) {
   const r = await seedDemo(UPLOAD_DIR);
