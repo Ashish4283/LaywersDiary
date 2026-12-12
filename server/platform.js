@@ -19,6 +19,7 @@ import QRCode from 'qrcode';
 import express from 'express';
 import { tenantCtx, tenantPool, tenantDb, closeTenantPool, inTenant, ensureSchema, ALL_TABLES, setSetting } from './db.js';
 import { docInfo } from './legal.js';
+import { ensureSecrets, secret, listSecrets, validate as validSecret, saveSecret, clearSecret, isSecretName } from './secrets.js';
 import { writeZip } from './spot.js';
 import { hashPassword, verifyPassword, signSession, readSession, parseCookies, str, todayIST, addDays } from './util.js';
 
@@ -136,6 +137,7 @@ const HEAD_TITLE = { advocate: 'Head of chamber', consultant: 'Head of chamber (
 
 export async function ensurePlatform() {
   for (const sql of TABLES) await ppool.query(sql);
+  await ensureSecrets(ppool);
 }
 
 /* ---------------------------------------------------------- chamber email addresses --- */
@@ -390,8 +392,65 @@ export function mountPlatform(app, d) {
     const [months] = await ppool.query(`SELECT month, SUM(cost_micro) cost_micro, SUM(CASE WHEN source = 'included' THEN tokens_in + tokens_out ELSE 0 END) tokens
       FROM ai_spend GROUP BY month ORDER BY month DESC LIMIT 12`);
     const [revenue] = await ppool.query(`SELECT DATE_FORMAT(decided_at, '%Y-%m') month, SUM(amount) amount FROM payments WHERE status = 'verified' GROUP BY month ORDER BY month DESC LIMIT 12`);
-    res.json({ month, chambers, months, revenue, allowance: Number(process.env.LAWSAP_AI_MONTH_TOKENS) || 500_000, keySet: Boolean(process.env.LAWSAP_AI_KEY),
+    res.json({ month, chambers, months, revenue, allowance: Number(process.env.LAWSAP_AI_MONTH_TOKENS) || 500_000, keySet: Boolean(secret('LAWSAP_AI_KEY')),
       model: process.env.LAWSAP_AI_MODEL || 'claude-sonnet-5-5' });
+  }));
+  /* Secrets page: write-only. Every change needs the administrator's password again, and is recorded. */
+  const pwFails = new Map(); // account id -> [times of wrong passwords]
+  async function reauth(req, res) {
+    const now = Date.now(), recent = (pwFails.get(req.acct.id) || []).filter((x) => now - x < 15 * 60_000);
+    if (recent.length >= 5) { bad(res, 'tooMany', 429); return false; }
+    const [[a]] = await ppool.query('SELECT password_hash FROM accounts WHERE id = ? AND is_admin = 1', [req.acct.id]);
+    if (!a || !verifyPassword(String(req.body?.password || ''), a.password_hash)) {
+      recent.push(now); pwFails.set(req.acct.id, recent);
+      await plog(req.acct.id, 'admin.secret.badpw', null, req.ip);
+      bad(res, 'badPassword', 401); return false;
+    }
+    pwFails.delete(req.acct.id);
+    return true;
+  }
+  // does the key work? Asked of the service itself; the answer is shown, it does not block saving
+  async function tryKey(name, v) {
+    try {
+      if (name === 'STRIPE_SECRET_KEY') {
+        const r = await fetch(`${STRIPE_API}/v1/balance`, { headers: { Authorization: `Bearer ${v}` }, signal: AbortSignal.timeout(10_000) });
+        return { ok: r.ok, mode: v.includes('_live_') ? 'live' : 'test' };
+      }
+      if (name === 'LAWSAP_AI_KEY') {
+        const r = await fetch(`${(process.env.LAWSAP_AI_BASE || 'https://api.anthropic.com').replace(/\/v1\/?$/, '')}/v1/models`, { headers: { 'x-api-key': v, 'anthropic-version': '2023-06-01' }, signal: AbortSignal.timeout(10_000) });
+        return { ok: r.ok };
+      }
+    } catch { return { ok: false }; }
+    return null;
+  }
+  app.get('/api/platform/admin/secrets', acctAuth(true), wrap(async (req, res) => {
+    const list = listSecrets();
+    const ids = [...new Set(list.map((x) => x.updated_by).filter(Boolean))];
+    const [who] = ids.length ? await ppool.query('SELECT id, name FROM accounts WHERE id IN (?)', [ids]) : [[]];
+    const nm = Object.fromEntries(who.map((w) => [w.id, w.name]));
+    const [log] = await ppool.query("SELECT l.action, l.detail, l.ip, l.at created_at, a.name FROM plog l LEFT JOIN accounts a ON a.id = l.account_id WHERE l.action LIKE 'admin.secret.%' ORDER BY l.id DESC LIMIT 20");
+    res.json({ secrets: list.map((x) => ({ ...x, updated_by: nm[x.updated_by] || null })), webhook: process.env.APP_URL ? `${process.env.APP_URL}/api/platform/stripe/webhook` : null,
+      stripe: stripeOn(), ai: Boolean(secret('LAWSAP_AI_KEY')), log });
+  }));
+  app.put('/api/platform/admin/secrets/:name', acctAuth(true), wrap(async (req, res) => {
+    const name = String(req.params.name);
+    if (!isSecretName(name)) return bad(res, 'notFound', 404);
+    const err = validSecret(name, req.body?.value);
+    if (err) return bad(res, err);
+    if (!(await reauth(req, res))) return;
+    const v = String(req.body.value).trim();
+    const test = await tryKey(name, v);
+    await saveSecret(name, v, req.acct.id);
+    await plog(req.acct.id, 'admin.secret.set', `${name} …${v.slice(-4)}${test ? (test.ok ? ' (accepted by the service)' : ' (NOT accepted by the service)') : ''}`, req.ip);
+    res.json({ ok: true, test });
+  }));
+  app.delete('/api/platform/admin/secrets/:name', acctAuth(true), wrap(async (req, res) => {
+    const name = String(req.params.name);
+    if (!isSecretName(name)) return bad(res, 'notFound', 404);
+    if (!(await reauth(req, res))) return;
+    await clearSecret(name);
+    await plog(req.acct.id, 'admin.secret.clear', name, req.ip);
+    res.json({ ok: true });
   }));
   app.put('/api/platform/admin/settings', acctAuth(true), wrap(async (req, res) => {
     for (const k of Object.keys(DEFAULTS)) {
@@ -436,14 +495,14 @@ export function mountPlatform(app, d) {
 
   /* ------------------------------------------------------------ Stripe (cards) --- */
   // Stripe's own checkout page takes the card; Stripe then tells us (signed webhook) and the chamber is active at once.
-  // Keys only in the portal's env file: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET. Without them, card payment is not offered.
-  const stripeOn = () => Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET && process.env.APP_URL);
+  // Keys from the administrator's Secrets page (or the env file): STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET. Without them, card payment is not offered.
+  const stripeOn = () => Boolean(secret('STRIPE_SECRET_KEY') && secret('STRIPE_WEBHOOK_SECRET') && process.env.APP_URL);
   const STRIPE_API = process.env.STRIPE_API_BASE || 'https://api.stripe.com';
   async function stripe(path, form) {
     const body = new URLSearchParams();
     const add = (k, v) => { if (v && typeof v === 'object') for (const [kk, vv] of Object.entries(v)) add(`${k}[${kk}]`, vv); else if (v !== undefined && v !== null) body.append(k, String(v)); };
     for (const [k, v] of Object.entries(form)) add(k, v);
-    const r = await fetch(`${STRIPE_API}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(20_000) });
+    const r = await fetch(`${STRIPE_API}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${secret('STRIPE_SECRET_KEY')}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(20_000) });
     const j = await r.json();
     if (!r.ok) { const e = new Error(j.error?.message || `Stripe ${r.status}`); e.status = r.status; throw e; }
     return j;
@@ -485,7 +544,7 @@ export function mountPlatform(app, d) {
     const sig = Object.fromEntries(String(req.get('stripe-signature') || '').split(',').map((x) => x.split('=')).filter((x) => x.length === 2).map(([k, v]) => [k, v]));
     const v1s = String(req.get('stripe-signature') || '').split(',').filter((x) => x.startsWith('v1=')).map((x) => x.slice(3));
     const t = Number(sig.t);
-    const want = crypto.createHmac('sha256', process.env.STRIPE_WEBHOOK_SECRET).update(`${t}.${raw}`).digest('hex');
+    const want = crypto.createHmac('sha256', secret('STRIPE_WEBHOOK_SECRET')).update(`${t}.${raw}`).digest('hex');
     const good = t && Math.abs(Date.now() / 1000 - t) < 300 && v1s.some((v) => v.length === want.length && crypto.timingSafeEqual(Buffer.from(v), Buffer.from(want)));
     if (!good) return res.status(400).send('bad signature');
     let ev;

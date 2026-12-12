@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import { secret as storedSecret } from './secrets.js';
 
 export const PROVIDERS = {
   groq: { name: 'Groq', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b' },
@@ -92,7 +93,7 @@ export const INCLUDED = {
   monthTokens: Number(process.env.LAWSAP_AI_MONTH_TOKENS) || 500_000, // per chamber per calendar month
   dayTokens: Number(process.env.LAWSAP_AI_DAY_TOKENS) || 100_000, // per person per day, so one person cannot use the month up
 };
-export const includedKey = () => process.env.LAWSAP_AI_KEY || '';
+export const includedKey = () => storedSecret('LAWSAP_AI_KEY');
 export const includedCfg = () => ({ provider: 'anthropic', base_url: null, model: INCLUDED.model, included: true });
 /** what a call cost, in millionths of a US dollar (0 when the price is not known, e.g. the chamber's own key) */
 export function costMicro(model, u) {
