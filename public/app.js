@@ -36,12 +36,18 @@
     month1(d) { return `${d.slice(0, 7)}-01`; },
     addMonths(d, n) { const x = new Date(`${D.month1(d)}T00:00:00Z`); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); },
   };
-  const loc = () => (S.lang === 'hi' ? 'hi-IN' : 'en-IN');
+  // the portal's country (India, United States, United Kingdom): locale, money, time zone and which modules exist
+  const REG = () => (S.me && S.me.region) || S.region || { locale: 'en-IN', symbol: '₹', features: {}, tz: 'Asia/Kolkata' };
+  const feat = (k) => REG().features[k] !== false;
+  const TZ = () => (S.me && S.me.chamber && S.me.chamber.timezone) || REG().tz || 'Asia/Kolkata';
+  const loc = () => (S.lang === 'hi' ? 'hi-IN' : REG().locale || 'en-IN');
+  const localDate = (when = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(when);
+  const localHour = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZ(), hour: '2-digit', hourCycle: 'h23' }).format(new Date())) % 24;
   const fmt = (d, o) => (d ? new Intl.DateTimeFormat(loc(), { timeZone: 'UTC', ...o }).format(new Date(`${String(d).slice(0, 10)}T00:00:00Z`)) : '');
   const fDay = (d) => fmt(d, { weekday: 'short', day: 'numeric', month: 'short' });
   const fFull = (d) => fmt(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const fDate = (d) => fmt(d, { day: 'numeric', month: 'short', year: 'numeric' });
-  const today = () => (S.me && S.me.today) || new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const today = () => (S.me && S.me.today) || localDate();
   function relDay(d) {
     const n = D.diff(today(), d);
     if (n === 0) return t('d.today');
@@ -179,8 +185,8 @@
     if (S.me) { S.me.user.lang = l; api('PATCH', '/api/me', { lang: l }).catch(() => {}); }
     route();
   }
-  const langSwitch = () => `<div class="lang" role="group" aria-label="${t('me.language')}">
-    <button type="button" data-lang="en" class="${S.lang === 'en' ? 'on' : ''}">EN</button><button type="button" data-lang="hi" class="${S.lang === 'hi' ? 'on' : ''}">हिं</button></div>`;
+  const langSwitch = () => (!feat('hindi') ? '' : `<div class="lang" role="group" aria-label="${t('me.language')}">
+    <button type="button" data-lang="en" class="${S.lang === 'en' ? 'on' : ''}">EN</button><button type="button" data-lang="hi" class="${S.lang === 'hi' ? 'on' : ''}">हिं</button></div>`);
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-lang]');
     if (b) { e.preventDefault(); setLang(b.dataset.lang); }
@@ -191,7 +197,7 @@
   const home = () => (!S.me ? '#/login' : isClient() ? '#/my' : isDetective() ? '#/detective' : isLead() ? '#/dashboard' : '#/calendar');
   async function loadMe() {
     S.me = await api('GET', '/api/me');
-    S.lang = S.me.user.lang || S.lang;
+    S.lang = feat('hindi') ? (S.me.user.lang || S.lang) : 'en';
     store.set('ld-lang', S.lang);
     applyTheme();
     // production: a reminder before the paid month runs out (once per sign-in)
@@ -232,7 +238,7 @@
     if (role === 'detective') return [['detective', '#/outsource', 'search', 'nav.detective'], ['alerts', '#/alerts', 'bell', 'nav.alerts'], ['me', '#/me', 'user', 'nav.me']];
     if (role === 'client') return [['my', '#/my', 'home', 'nav.mycases'], ['calendar', '#/calendar', 'calendar', 'nav.hearings'],
       ...(S.me && S.me.jobs ? [['detective', '#/outsource', 'search', 'nav.detective']] : []), ['accounts', '#/accounts', 'wallet', 'nav.myaccounts'], ['alerts', '#/alerts', 'bell', 'nav.alerts'], ['me', '#/me', 'shield', 'nav.mydata']];
-    const n = [['calendar', '#/calendar', 'calendar', 'nav.calendar'], ['cases', '#/cases', 'cases', 'nav.cases'], ['drafts', '#/drafts', 'draft', 'nav.drafts'],
+    const n = [['calendar', '#/calendar', 'calendar', 'nav.calendar'], ['cases', '#/cases', 'cases', 'nav.cases'], ...(feat('drafting') ? [['drafts', '#/drafts', 'draft', 'nav.drafts']] : []),
       ['detective', '#/outsource', 'search', 'nav.detective'], ...(S.me && S.me.user.billing ? [['accounts', '#/accounts', 'wallet', 'nav.accounts']] : []),
       ['alerts', '#/alerts', 'bell', 'nav.alerts'], ['me', '#/me', 'user', 'nav.me']];
     return ['senior', 'partner'].includes(role) ? [['dashboard', '#/dashboard', 'dashboard', 'nav.dashboard'], ...n] : n;
@@ -275,6 +281,8 @@
   async function renderLogin() {
     if (S.me) return go(home());
     try { await loadMe(); return go(home()); } catch { /* not signed in */ }
+    if (!S.region) { try { S.region = await api('GET', '/api/region'); } catch { /* older server */ } }
+    if (!feat('hindi') && S.lang !== 'en') { S.lang = 'en'; store.set('ld-lang', 'en'); }
     applyTheme();
     const m = S.meta || {};
     $app.innerHTML = `<div class="login">
@@ -330,7 +338,7 @@
             <i>${initials(d.name)}</i><span><b>${esc(d.name)}</b><small>${esc([roleL(d.role), ['client', 'detective'].includes(d.role) ? d.phone : ''].filter(Boolean).join(' · '))}</small></span></button>`).join('')}</div>` : '';
           }).join('')}
           <p class="muted small">${t('login.demoPw', { pw: esc(m.demoPassword) })}</p></div>` : ''}
-        <p class="lang-link"><button type="button" data-lang="${S.lang === 'en' ? 'hi' : 'en'}">${t('lang.other')}</button></p>
+        <p class="lang-link"${feat('hindi') ? '' : ' hidden'}><button type="button" data-lang="${S.lang === 'en' ? 'hi' : 'en'}">${t('lang.other')}</button></p>
       </section>
     </div>`}`;
     const err = $('#login-err');
@@ -473,7 +481,7 @@
     const caseSeries = [{ key: 'opened', label: t('ins.opened'), color: '--ins-s1' }, { key: 'disposed', label: t('ins.disposed'), color: '--ins-s2' }];
     const moneySeries = [{ key: 'charged', label: t('ins.charged'), color: '--ins-s1' }, { key: 'collected', label: t('ins.collected'), color: '--ins-s2' },
       { key: 'paidOut', label: t('ins.paidOut'), color: '--ins-s3' }];
-    const rs = (p, short) => { const v = Number(p || 0) / 100; return short && v >= 1000 ? `₹${(v / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })}k` : `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`; };
+    const rs = (p, short) => { const v = Number(p || 0) / 100, c = REG().symbol, l = REG().locale; return short && v >= 1000 ? `${c}${(v / 1000).toLocaleString(l, { maximumFractionDigits: 1 })}k` : `${c}${v.toLocaleString(l, { maximumFractionDigits: 0 })}`; };
     const stageItems = d.stages.map((x) => ({ label: pick(x.label, S.lang), n: x.n }));
     const courtItems = d.courts.map((x) => ({ label: x.label || t('ins.otherCourts'), n: x.n }));
     const outcome = [['held', 'good', '✓'], ['adjourned', 'warning', '↻'], ['missed', 'critical', '!']];
@@ -511,7 +519,7 @@
     const v = shell('dashboard', t('nav.dashboard'));
     v.innerHTML = `<div class="loading">${t('loading')}</div>`;
     const d = await api('GET', '/api/dashboard');
-    const hour = new Date(Date.now() + 330 * 60000).getUTCHours();
+    const hour = localHour();
     const greet = hour < 12 ? t('greet.morning') : hour < 17 ? t('greet.afternoon') : t('greet.evening');
     const first = S.me.user.name.split(' ')[0];
     // tiles either open a page (#/...) or scroll to a section of the dashboard
@@ -1939,7 +1947,7 @@
     </section>`;
   }
   const mapLink = (p) => (p && Number.isFinite(p.lat) ? `<a href="https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lng}#map=17/${p.lat}/${p.lng}" target="_blank" rel="noopener">${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}</a>` : '');
-  const fTime = (iso) => new Intl.DateTimeFormat(loc(), { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+  const fTime = (iso) => new Intl.DateTimeFormat(loc(), { timeZone: TZ(), day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 
   async function renderDocs(caseId) {
     const v = shell(isClient() ? 'my' : 'cases', t('docs.title'));
@@ -2396,7 +2404,7 @@
     return { m: 2 * R * Math.asin(Math.min(1, Math.sqrt(h))), deg: ((Math.atan2(y, x) / rad) + 360) % 360 };
   };
   const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2)} km`);
-  const fSec = (iso) => (iso ? new Intl.DateTimeFormat(loc(), { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(iso)) : '—');
+  const fSec = (iso) => (iso ? new Intl.DateTimeFormat(loc(), { timeZone: TZ(), day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(iso)) : '—');
   const isoOf = (x) => (String(x).includes('T') ? String(x) : `${String(x).replace(' ', 'T')}Z`);
   const shaOf = async (blob) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
   /** "21.2394, 81.6513", or a Google Maps / OpenStreetMap link with the coordinates in it. */
@@ -2524,7 +2532,7 @@
     const rest = r.sets.filter((x) => !x.mine);
     const free = rest.filter((x) => !x.case_id), linked = rest.filter((x) => x.case_id);
     const how = `<ol class="spot-how">${[1, 2, 3, 4, 5, 6].map((i) => `<li><b>${t(`spot.how${i}`)}</b><small>${t(`spot.how${i}s`)}</small></li>`).join('')}</ol>`;
-    const copyCard = cp ? `<section class="card cp-det"><header><h3>${icon('draft')}${t('cp.detTitle')}</h3><a class="btn sm primary" href="#/copy">${t('cp.newApp')}</a></header>
+    const copyCard = cp && feat('copies') ? `<section class="card cp-det"><header><h3>${icon('draft')}${t('cp.detTitle')}</h3><a class="btn sm primary" href="#/copy">${t('cp.newApp')}</a></header>
         <p class="small muted">${t('cp.detSub')}</p>
         ${cp.requests.length ? `<ul class="draft-list cp-list">${cp.requests.slice(0, 20).map((x) => `<li>${copyPeek(x)}<a href="#/copy/${x.id}"><b>${esc(x.title)}</b>
           <small>${(() => { const st = copyStatus(x); return st.k === 'draft' ? '' : `${chip(esc(st.text), st.cls)} · `; })()}${x.case_id ? `${icon('cases')}${esc(x.case_no || '')}` : x.spot_id ? t('cp.fromSpot') : t('cp.independent')} · ${fTime(isoOf(x.updated_at))}</small></a></li>`).join('')}</ul>` : ''}</section>` : '';
@@ -2888,12 +2896,12 @@
       if (a === 'list') { startDraft({ template: 'list_of_documents', provision: 'o-7-r-14', caseId: s.case_id }); return; }
       if (a === 'affidavit') {
         const times = ph.map((p) => p.meta.at).filter(Boolean).sort();
-        const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+        const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ(), hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
         const devs = [...new Set(ph.map((p) => camName(p.meta.exif) || p.meta.device || '').filter(Boolean))].join('; ');
         const rep = st.r.report;
         startDraft({ template: 'photo_affidavit', provision: 'bsa:s-63', caseId: s.case_id, values: {
           subject: { en: s.title, hi: s.title }, place_addr: { en: s.address || s.title, hi: s.address || s.title },
-          date: times[0] ? new Date(Date.parse(times[0]) + 330 * 60000).toISOString().slice(0, 10) : '',
+          date: times[0] ? localDate(new Date(times[0])) : '',
           time_from: times[0] ? hm(times[0]) : '', time_to: times.length ? hm(times[times.length - 1]) : '',
           count: String(ph.length), device: { en: devs, hi: devs },
           report: rep ? { en: `the spot evidence report (document ${rep.seq} of the case index, SHA-256 ${rep.sha256})`, hi: `स्थल साक्ष्य रिपोर्ट (प्रकरण सूची का दस्तावेज़ ${rep.seq}, SHA-256 ${rep.sha256})` } : '',
@@ -2950,7 +2958,7 @@
     } else gps.textContent = t('spot.noLocation');
     // what will be recorded with the next photo, shown at once and every second
     const tick = () => {
-      $('#lv-time', v).textContent = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date());
+      $('#lv-time', v).textContent = new Intl.DateTimeFormat('en-GB', { timeZone: TZ(), hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date());
       const pos = $('#lv-pos', v);
       pos.textContent = st.pos ? `±${Math.round(st.pos.acc)} m` : t('spot.noFix');
       pos.classList.toggle('weak', !st.pos || st.pos.acc > 30);
@@ -4334,7 +4342,7 @@
   // The chamber's accounts: what each client owes on each case and each service (work without a case), the price list,
   // invoices and receipts. Seen by the head of chamber, the clerk and the advocates the head allows; a client sees their own.
   const canBill = () => Boolean(S.me && S.me.user.billing && isStaff());
-  const money = (p) => `₹${(Number(p || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const money = (p) => `${REG().symbol}${(Number(p || 0) / 100).toLocaleString(REG().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const kindL = (k) => t(`bill.k.${k}`);
   const kindTone = { fee: 'blue', service: 'blue', expense: 'amber', platform: 'slate', credit: 'green', payment: 'green' };
   const totalsHtml = (tt) => `<div class="bill-tiles">
@@ -4865,6 +4873,12 @@
           <div class="row"><a class="btn primary" href="/account">${t('plat.manage')}</a></div>
         </section>` : ''}
         ${['senior', 'partner'].includes(u.role) && !S.me.demo ? '<section class="card span2" id="team-card"></section>' : ''}
+        ${['senior', 'partner'].includes(u.role) && (REG().zones || []).length > 1 ? `<section class="card">
+          <header><h3>${icon('calendar')}${t('tz.title')}</h3></header>
+          <p class="small muted">${t('tz.sub')}</p>
+          <form class="form" id="f-tz"><label>${t('tz.label')}<select name="timezone">${REG().zones.map((z) => `<option value="${z}" ${z === TZ() ? 'selected' : ''}>${esc(z.replace(/_/g, ' '))}</option>`).join('')}</select></label>
+            <div class="row-end"><button class="btn sm">${t('a.save')}</button></div></form>
+        </section>` : ''}
         ${isStaff() && !S.me.demo ? `<section class="card">
           <header><h3>${icon('shield')}${t('pw.title')}</h3></header>
           <form class="form" id="f-pw"><label>${t('pw.current')}<input name="current" type="password" autocomplete="current-password" required></label>
@@ -4926,6 +4940,8 @@
     const pt = $('#push-test');
     if (pt) pt.onclick = async () => { const r = await api('POST', '/api/push/test'); toast(r.ok ? t('me.pushSent', { n: r.ok }) : t('me.pushNone')); };
     const ins = $('#install');
+    const ftz = $('#f-tz');
+    if (ftz) ftz.onsubmit = async (e) => { e.preventDefault(); try { await api('PUT', '/api/chamber/timezone', { timezone: ftz.timezone.value }); await loadMe(); toast(t('tz.saved')); } catch (x) { toast(x.message); } };
     if (ins) ins.onclick = async () => { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; renderMe(); };
     $$('[data-consent]', v).forEach((cb) => { cb.onchange = async () => {
       if (cb.dataset.consent === 'docs' && !cb.checked && !confirm(t('me.withdrawDocsConfirm'))) { cb.checked = true; return; }

@@ -32,6 +32,8 @@ import { OFFICES, OFFICE_GROUPS, COPY_WANTED, COPY_PURPOSE } from './offices.js'
 import { draftingContext, bestFreeDays } from './drafting.js';
 import { seedDemo, isEmpty, DEMO_LOGINS, CONSENT_VERSION, DEMO_PASSWORD } from './seed.js';
 import { notify, runReminders, startReminderClock, nextCourtDay, vapidPublicKey, sendPush, latestConsent, leadIds, deskIds, awayConflicts, M } from './notify.js';
+import { zone } from './util.js';
+import { REGION, regionInfo, validZone } from './region.js';
 import { todayIST, addDays, daysBetween, weekday, isDate, isTime, str, verifyPassword, hashPassword, signSession, readSession, parseCookies, PURPOSES, STAGES } from './util.js';
 
 const PORT = Number(process.env.PORT || 4100);
@@ -66,10 +68,22 @@ app.set('trust proxy', 'loopback');
 const jsonSmall = express.json({ limit: '200kb' }), jsonReport = express.json({ limit: '6mb' });
 app.use((req, res, next) => (/^\/api\/spots\/\d+\/report$/.test(req.path) ? jsonReport : jsonSmall)(req, res, next));
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+// each chamber's own time zone decides "today" and when reminders go out (cached for a minute)
+zone.def = REGION.tz;
+const tzCache = new Map();
+let singleTz = null;
+const chamberTz = async () => { const s = await getSettings(); return validZone(s.timezone) ? s.timezone : REGION.tz; };
+async function loadTz(t, fresh = false) {
+  const c = tzCache.get(t);
+  if (!fresh && c && Date.now() - c.at < 60_000) return;
+  tzCache.set(t, { tz: await inTenant(t, chamberTz).catch(() => REGION.tz), at: Date.now() });
+}
+zone.get = () => { const st = tenantCtx.getStore(); return st && st.tenant ? (tzCache.get(st.tenant) || {}).tz : singleTz; };
 if (PLATFORM) app.use('/api', (req, res, next) => {
   const t = readTenant(req);
   req.ctx = t ? { tenant: t.tenant, pool: tenantPool(t.tenant), uid: t.uid } : null;
-  next();
+  if (!t) return next();
+  loadTz(t.tenant).then(() => next(), next);
 });
 
 const wrap = (fn) => (req, res, next) => {
@@ -306,6 +320,17 @@ app.post('/api/auth/logout', csrf, (req, res) => {
 });
 
 /* --------------------------------------------------------------------- me --- */
+// the chamber's time zone (heads of chamber and partners), from the zones of this portal's country
+app.put('/api/chamber/timezone', auth(...LEADS), wrap(async (req, res) => {
+  const tz = String(req.body?.timezone || '');
+  if (!validZone(tz)) return bad(res, 'badTimezone');
+  await setSetting('timezone', tz);
+  if (PLATFORM) await loadTz(req.ctx.tenant, true); else singleTz = tz;
+  await audit(req.user.id, 'chamber.timezone', tz);
+  res.json({ ok: true, timezone: tz, today: todayIST() });
+}));
+app.get('/api/region', (req, res) => res.json(regionInfo()));
+
 app.get('/api/me', auth(), wrap(async (req, res) => {
   const u = req.user;
   const [[{ unread }]] = await pool.query('SELECT COUNT(*) unread FROM notifications WHERE user_id = ? AND read_at IS NULL', [u.id]);
@@ -314,7 +339,8 @@ app.get('/api/me', auth(), wrap(async (req, res) => {
   const out = {
     user: pub(u), today: todayIST(), nextCourtDay: nextCourtDay(todayIST()), unread, consent,
     needsConsent: u.role === 'client' && (!consent || consent.version !== CONSENT_VERSION || !consent.docs),
-    vapidKey: vapidPublicKey(), demo: DEMO, plan: s.plan, chamber: { name: s.chamber_name },
+    vapidKey: vapidPublicKey(), demo: DEMO, plan: s.plan, chamber: { name: s.chamber_name, timezone: validZone(s.timezone) ? s.timezone : REGION.tz },
+    region: regionInfo(),
     subscription: PLATFORM && STAFF.includes(u.role) ? await subCached(req.ctx.tenant) : null,
   };
   if (STAFF.includes(u.role)) {
@@ -1344,7 +1370,8 @@ const numOrNull = (v) => (v === null || v === undefined || v === '' || !Number.i
 const okCoord = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0);
 const isoOr = (v, d) => { const t = Date.parse(v); return Number.isFinite(t) && t > Date.parse('2000-01-01') ? new Date(t).toISOString() : d; };
 const isoOrNull = (v) => isoOr(v, null);
-const istDate = (iso) => new Date(Date.parse(iso) + 330 * 60000).toISOString().slice(0, 10);
+// the calendar date of a moment, in the chamber's time zone
+const istDate = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: zone.get() || zone.def, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 const hashOf = (alg, buf) => crypto.createHash(alg).update(buf).digest('hex');
 const spotOut = (s) => ({ id: s.id, case_id: s.case_id, ref_no: s.ref_no, title: s.title, purpose: s.purpose, address: s.address, lat: s.subject_lat, lng: s.subject_lng,
   acc: s.subject_acc, how: s.subject_how, present: s.present, checks: docMeta(s.checks) || {}, report_id: s.report_id, created_at: s.created_at,
@@ -1941,7 +1968,7 @@ app.use((err, req, res, next) => {
 if (PLATFORM) {
   await ensurePlatform();
   for (const t of await activeTenants()) await inTenant(t, () => ensureSchema());
-} else await ensureSchema();
+} else { await ensureSchema(); singleTz = await chamberTz(); }
 if (!PLATFORM && DEMO && await isEmpty()) {
   const r = await seedDemo(UPLOAD_DIR);
   console.log(`[diary] demo data loaded: ${r.users} people, ${r.cases} cases`);
@@ -1949,7 +1976,7 @@ if (!PLATFORM && DEMO && await isEmpty()) {
 }
 if (PLATFORM) {
   // the same reminders, for each paying chamber in turn, inside its own database
-  const tick = async () => { for (const t of await activeTenants().catch(() => [])) await inTenant(t, () => runReminders()).catch((e) => console.warn(`[diary] reminders t${t}:`, e.message)); };
+  const tick = async () => { for (const t of await activeTenants().catch(() => [])) await loadTz(t).then(() => inTenant(t, () => runReminders())).catch((e) => console.warn(`[diary] reminders t${t}:`, e.message)); };
   if (process.env.REMINDERS !== 'off') { setTimeout(tick, 20_000); setInterval(tick, 5 * 60_000).unref?.(); }
 } else startReminderClock();
 app.listen(PORT, '127.0.0.1', () => console.log(`[diary] API on http://127.0.0.1:${PORT}`));

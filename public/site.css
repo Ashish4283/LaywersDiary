@@ -89,3 +89,14 @@ table.t th { background: var(--paper); }
 .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
 .stack > * + * { margin-top: 18px; }
 .muted { color: var(--muted); }
+
+/* country portals */
+.btn.disabled { opacity: .55; cursor: default; pointer-events: none; }
+.soon { display: inline-block; margin: 6px 0 10px; padding: 6px 12px; border-radius: 999px; background: rgba(214, 178, 94, .16); color: #d6b25e; font-weight: 600; }
+.country-line { opacity: .8; font-size: .9em; }
+.countries { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin: 26px 0 14px; }
+.country-pick { color: #14254a !important; background: #fff; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 16px; text-decoration: none; color: inherit; transition: transform .15s, border-color .15s; }
+.country-pick:hover, .country-pick:focus-visible { transform: translateY(-2px); border-color: #d6b25e; }
+.country-pick .flag { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; background: #14254a; color: #d6b25e; font-weight: 800; letter-spacing: .05em; }
+.country-pick b { font-size: 1.15rem; }
+.country-pick small { color: #4a5670; }

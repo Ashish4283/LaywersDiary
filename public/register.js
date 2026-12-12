@@ -1,7 +1,14 @@
 /* LawSap - register page */
 (async () => {
-  const { $, esc, api, inr, PLAN } = LD;
+  const { $, esc, api, inr, PLAN, setRegion, applyRegion } = LD;
   const info = await api('GET', '/api/platform/info');
+  const R = setRegion(info.region);
+  applyRegion();
+  if (R.registration === false) {
+    $('#f').outerHTML = `<div class="card"><h3>Opening soon in the ${esc(R.country)}</h3><p>LawSap is preparing its ${esc(R.country)} service, with terms written for ${esc(R.country)} law. Registration opens when it is ready.</p>
+      <p><a class="btn primary" href="/home">Back to the home page</a></p></div>`;
+    return;
+  }
   const want = new URLSearchParams(location.search).get('plan');
   $('#plan').innerHTML = info.plans.map((p) => `<option value="${p.id}" ${p.id === (want || 'pro2') ? 'selected' : ''}>${esc(PLAN[p.id].name)} — ${inr(p.price)} a month</option>`).join('');
   const note = () => { $('#plan-note').textContent = `${PLAN[$('#plan').value].tag}. ${info.gst_note || ''}`; };

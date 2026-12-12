@@ -10,6 +10,7 @@
  *
  * Platform tables live in their own database (PLATFORM_DB, default ld_platform).
  */
+import { REGION, REGISTRATION_OPEN, regionInfo } from './region.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -32,8 +33,14 @@ export const REG_DOCS = ['terms', 'dpa-india', 'privacy', 'subprocessors'];
 export const PLANS_SOLD = ['pro', 'pro2', 'pro3'];
 const GRACE_DAYS = Number(process.env.GRACE_DAYS || 3);
 const ACCT = 'ld_acct', TEN = 'ld_t';
+// prices and tax wording start from the country's defaults; the administrator changes them in /admin
+const REGION_DEFAULTS = {
+  india: { price_pro: '999', price_pro2: '1499', price_pro3: '1999', currency: 'INR', gst_note: 'Prices are per chamber per month, in rupees, exclusive of GST.' },
+  us: { price_pro: '29', price_pro2: '49', price_pro3: '79', currency: 'USD', gst_note: 'Prices are per firm per month, in US dollars. Sales tax is added where it applies.' },
+  uk: { price_pro: '25', price_pro2: '39', price_pro3: '65', currency: 'GBP', gst_note: 'Prices are per firm per month, in pounds sterling, exclusive of VAT.' },
+};
 const DEFAULTS = {
-  price_pro: '999', price_pro2: '1499', price_pro3: '1999', currency: 'INR', gst_note: 'Prices are per chamber per month, in rupees, exclusive of GST.',
+  ...REGION_DEFAULTS[REGION.id],
   upi_vpa: '', upi_name: '', bank_details: '', support_email: '', demo_url: 'https://law.creative4ai.com',
 };
 
@@ -164,11 +171,12 @@ export function mountPlatform(app, d) {
   app.get('/api/platform/info', wrap(async (req, res) => {
     const s = await psettings();
     res.json({ plans: PLANS_SOLD.map((p) => ({ id: p, price: price(s, p) })), currency: s.currency, gst_note: s.gst_note, demo_url: s.demo_url,
-      support_email: s.support_email, docs: REG_DOCS.map((id) => docInfo(id)), grace_days: GRACE_DAYS });
+      support_email: s.support_email, docs: REG_DOCS.map((id) => docInfo(id)), grace_days: GRACE_DAYS, region: regionInfo() });
   }));
 
   // registration: an advocate (or firm) with a chamber; nothing is usable until the first month is paid
   app.post('/api/platform/register', csrf, wrap(async (req, res) => {
+    if (!REGISTRATION_OPEN) return bad(res, 'registrationClosed', 403);
     if (limited(`reg:${req.ip}`, Number(process.env.REG_LIMIT) || 8, 60 * 60_000)) return bad(res, 'tooMany', 429);
     const b = req.body || {};
     const email = str(b.email, 190).toLowerCase(), name = str(b.name, 120), chamber = str(b.chamber, 160), password = String(b.password || '');
@@ -357,11 +365,12 @@ export function mountPlatform(app, d) {
       if (a.city) await setSetting('city', a.city);
       if (a.state) await setSetting('state', a.state);
       await setSetting('plan', plan);
-      await setSetting('legal_region', 'india');
+      await setSetting('legal_region', REGION.id === 'uk' ? 'europe' : REGION.id);
+      await setSetting('timezone', REGION.tz);
       const [acc] = await ppool.query('SELECT doc, version, sha256, ip, user_agent, accepted_at FROM acceptances WHERE account_id = ? ORDER BY id', [a.id]);
       for (const x of acc) {
         await pool.query('INSERT INTO legal_acceptances (user_id, region, doc, version, sha256, ip, user_agent, accepted_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?)',
-          ['india', x.doc, x.version, x.sha256, x.ip, x.user_agent, x.accepted_at]);
+          [REGION.id === 'uk' ? 'europe' : REGION.id, x.doc, x.version, x.sha256, x.ip, x.user_agent, x.accepted_at]);
       }
     });
     fs.mkdirSync(tenantUploads(UPLOAD_BASE, id), { recursive: true });

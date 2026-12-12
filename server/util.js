@@ -7,10 +7,19 @@
  */
 import crypto from 'node:crypto';
 
-const IST_MIN = 330;
-const istNow = () => new Date(Date.now() + IST_MIN * 60_000);   // read with getUTC*
-export const todayIST = () => istNow().toISOString().slice(0, 10);
-export const istHour = () => istNow().getUTCHours();
+// "Today" and the hour are the chamber's local ones. The time zone comes from the current chamber (zone.get, set by
+// index.js from the chamber's settings), else the country's default. The names todayIST/istHour are kept for history.
+export const zone = { get: () => null, def: process.env.DEFAULT_TZ || 'Asia/Kolkata' };
+const fmts = new Map();
+function localParts() {
+  const tz = zone.get() || zone.def;
+  if (!fmts.has(tz)) fmts.set(tz, new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }));
+  const p = Object.fromEntries(fmts.get(tz).formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) % 24 };
+}
+export const todayIST = () => localParts().date;
+export const istHour = () => localParts().hour;
+export const todayLocal = todayIST;
 export function addDays(date, n) {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
