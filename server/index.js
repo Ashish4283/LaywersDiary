@@ -36,6 +36,7 @@ import { zone } from './util.js';
 import { mountMailout } from './mailout.js';
 import { checkDraft, VERIFY_SYSTEM, parseVerify } from './draftcheck.js';
 import { promptBlock, lawMapFor } from './lawmap.js';
+import { ensureDirectory, mountDirectory } from './directory.js';
 import { mountConnector, ensureConnector } from './connector.js';
 import { intlList, buildIntl } from './templates-intl.js';
 import { REGION, regionInfo, validZone } from './region.js';
@@ -268,7 +269,8 @@ app.post('/api/auth/login', csrf, wrap(async (req, res) => {
     if (!t) return bad(res, 'badLogin', 401);
     req.ctx = { tenant: t, pool: tenantPool(t) };
   }
-  const find = () => pool.query("SELECT * FROM users WHERE email = ? AND role <> 'client' AND active = 1", [email]);
+  // clients sign in only once their chamber has given them access (a password set through "Client access")
+  const find = () => pool.query("SELECT * FROM users WHERE email = ? AND active = 1 AND (role <> 'client' OR password_hash IS NOT NULL)", [email]);
   const [[u]] = PLATFORM ? await tenantCtx.run(req.ctx, find) : await find();
   if (!u || !verifyPassword(String(req.body?.password || ''), u.password_hash)) return bad(res, 'badLogin', 401);
   setSession(res, u.id);
@@ -390,6 +392,42 @@ app.get('/api/team', auth(...LEADS), wrap(async (req, res) => {
     ORDER BY active DESC, FIELD(role, 'senior', 'partner', 'junior', 'clerk'), name`);
   res.json({ team: rows });
 }));
+/* Client access: the chamber lets its own client sign in (client portal, documents, reviews). Shown once, to share with the client. */
+async function myClient(u, id) {
+  const [[c]] = await pool.query(`SELECT u.id, u.name, u.email, u.password_hash IS NOT NULL has_access FROM users u WHERE u.id = ? AND u.role = 'client'
+    AND EXISTS (SELECT 1 FROM cases c WHERE c.client_id = u.id ${u.role === 'junior' ? 'AND c.lawyer_id = ?' : ''})`, u.role === 'junior' ? [Number(id), u.id] : [Number(id)]);
+  return c || null;
+}
+app.get('/api/clients/:id(\\d+)/access', auth('senior', 'partner', 'junior'), wrap(async (req, res) => {
+  const c = await myClient(req.user, req.params.id);
+  if (!c) return bad(res, 'notFound', 404);
+  res.json({ name: c.name, email: c.email, access: Boolean(c.has_access) });
+}));
+app.post('/api/clients/:id(\\d+)/access', auth('senior', 'partner', 'junior'), wrap(async (req, res) => {
+  const u = req.user, c = await myClient(u, req.params.id);
+  if (!c) return bad(res, 'notFound', 404);
+  const email = (str(req.body?.email, 190) || c.email || '').toLowerCase();
+  if (!goodEmail(email)) return bad(res, 'badEmail');
+  const [[dup]] = await pool.query('SELECT id FROM users WHERE email = ? AND id <> ?', [email, c.id]);
+  if (dup) return bad(res, 'taken', 409);
+  if (PLATFORM) {
+    const t = await loginTenant(email);
+    if (t && t !== req.ctx.tenant) return bad(res, 'taken', 409);
+    if (!t) await addLogin(email, req.ctx.tenant);
+  }
+  const password = crypto.randomBytes(9).toString('base64').replace(/[+/=]/g, '').slice(0, 10) + '-' + crypto.randomInt(10, 99);
+  await pool.query('UPDATE users SET email = ?, password_hash = ? WHERE id = ?', [email, hashPassword(password), c.id]);
+  await audit(u.id, 'client.access', `${c.name} <${email}>`);
+  res.json({ ok: true, email, password, url: process.env.APP_URL || '' });
+}));
+app.delete('/api/clients/:id(\\d+)/access', auth('senior', 'partner', 'junior'), wrap(async (req, res) => {
+  const c = await myClient(req.user, req.params.id);
+  if (!c) return bad(res, 'notFound', 404);
+  await pool.query('UPDATE users SET password_hash = NULL WHERE id = ?', [c.id]);
+  await audit(req.user.id, 'client.access.revoke', c.name);
+  res.json({ ok: true });
+}));
+
 app.post('/api/team', auth('senior'), wrap(async (req, res) => {
   const b = req.body || {};
   const name = str(b.name, 120), email = str(b.email, 190).toLowerCase(), phone = normPhone(b.phone), password = String(b.password || '');
@@ -2139,6 +2177,7 @@ app.post('/api/ai/draft', auth(...STAFF), pro3, wrap(async (req, res) => {
 
 /* ----------------------------------------- the LawSap connector for AI apps --- */
 const conn = PLATFORM && process.env.APP_URL ? mountConnector(app, { PORT, limited }) : null;
+if (PLATFORM) mountDirectory(app, { ppool, pool, auth, wrap, bad, curTenant, REGION, limited, audit });
 app.get('/api/connector', auth(...STAFF), wrap(async (req, res) => {
   if (!conn) return res.json({ on: false });
   res.json({ on: true, url: `${String(process.env.APP_URL).replace(/\/+$/, '')}/mcp`, connections: await conn.connections(curTenant(), req.user.id) });
@@ -2162,6 +2201,7 @@ app.use((err, req, res, next) => {
 if (PLATFORM) {
   await ensurePlatform();
   await ensureConnector();
+  await ensureDirectory(ppool);
   for (const t of await activeTenants()) await inTenant(t, () => ensureSchema());
   await syncMailAliases(UPLOAD_DIR).then((n) => n && console.log(`[diary] chamber email addresses: ${n}`)).catch((e) => console.warn('[diary] mail aliases:', e.message));
 } else { await ensureSchema(); singleTz = await chamberTz(); }

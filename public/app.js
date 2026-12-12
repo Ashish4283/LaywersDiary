@@ -1,6 +1,7 @@
 /* LawSap - web app (no build step). Talks to /api; all text via i18n.js. */
 (() => {
   'use strict';
+  if (/^\/@[a-z0-9._]{3,30}$/i.test(location.pathname)) { location.replace(`/lawyer?h=${encodeURIComponent(location.pathname.slice(2))}`); return; }
   const I = window.I18N;
   const $app = document.getElementById('app');
   const $ = (s, el = document) => el.querySelector(s);
@@ -1359,7 +1360,7 @@
               <div><dt>${t('f.registered')}</dt><dd>${fDate(c.filed_on)}</dd></div>
               <div><dt>${t('f.stage')}</dt><dd>${canEdit ? `<select id="stage">${stageOptions(c.stage)}</select>` : esc(stageL(c.stage))}</dd></div>
               ${c.status === 'disposed' ? `<div><dt>${t('res.label')}</dt><dd>${canEdit ? `<select id="result"><option value="">${t('res.none')}</option>${RESULT_KEYS.map((k) => `<option value="${k}" ${c.result === k ? 'selected' : ''}>${t(`res.${k}`)}</option>`).join('')}</select>` : esc(c.result ? t(`res.${c.result}`) : t('res.none'))}</dd></div>` : ''}
-              ${c.client_name ? `<div><dt>${t('f.client')}</dt><dd>${esc(c.client_name)}${c.client_side ? ` <span class="muted">(${t(`f.${c.client_side}`)})</span>` : ''}${isClient() ? '' : `<small>${esc(c.client_phone || '')} ${consentIcons ? `<span class="chs">${consentIcons}</span>` : `<span class="muted">· ${t('case.noConsent')}</span>`}</small>`}</dd></div>` : ''}
+              ${c.client_name ? `<div><dt>${t('f.client')}</dt><dd>${esc(c.client_name)}${c.client_side ? ` <span class="muted">(${t(`f.${c.client_side}`)})</span>` : ''}${isClient() ? '' : `<small>${esc(c.client_phone || '')} ${consentIcons ? `<span class="chs">${consentIcons}</span>` : `<span class="muted">· ${t('case.noConsent')}</span>`}</small>`}${!isClient() && c.client_id && ['senior', 'partner', 'junior'].includes(S.me.user.role) ? ` <button type="button" class="btn sm ghost" data-access="${c.client_id}">${icon('user')}${t('ca.btn')}</button>` : ''}</dd></div>` : ''}
               <div><dt>${t('f.opposing')}</dt><dd>${esc(c.opposing_counsel || '—')}</dd></div>
             </dl>
           </section>
@@ -1387,6 +1388,7 @@
     if (awc) awc.onclick = () => awayForm({ userId: c.lawyer_id, caseId: c.id, date: next ? next.hearing_date : '' });
     $$('[data-edit]', v).forEach((b) => { b.onclick = () => hearingForm(full(h(b.dataset.edit))); });
     $$('[data-outcome]', v).forEach((b) => { b.onclick = () => outcomeForm(full(h(b.dataset.outcome))); });
+    $$('[data-access]', v).forEach((b) => { b.onclick = () => clientAccess(b.dataset.access); });
     $$('[data-remind]', v).forEach((b) => { b.onclick = async () => { b.disabled = true; await api('POST', `/api/hearings/${b.dataset.remind}/notify-client`); toast(t('h.reminded', { name: c.client_name })); }; });
     const addH = $('#add-hearing');
     if (addH) addH.onclick = () => hearingForm(null, { caseId: c.id, date: today(), lawyerId: c.lawyer_id, court: c.court });
@@ -4933,6 +4935,101 @@
   }
 
   // the LawSap connector: use LawSap from your own Claude (or ChatGPT Business, or the Gemini app where offered)
+  /* Client access: let this case's client sign in to the client portal (and review their lawyer) */
+  async function clientAccess(id) {
+    let r;
+    try { r = await api('GET', `/api/clients/${id}/access`); } catch (x) { toast(x.message); return; }
+    const m = modal(t('ca.title', { name: esc(r.name) }), `<p class="small muted">${t('ca.intro')}</p>
+      <form class="form" id="f-ca"><label>${t('f.email')}<input name="email" type="email" required value="${esc(r.email || '')}"></label>
+        <p class="small">${r.access ? chip(t('ca.on'), 'ok') : chip(t('ca.off'), 'slate')}</p>
+        <div class="row-end">${r.access ? `<button type="button" class="btn ghost" id="ca-off">${t('ca.revoke')}</button>` : ''}<button class="btn primary">${r.access ? t('ca.reset') : t('ca.give')}</button></div></form>
+      <div id="ca-out"></div>`);
+    $('#f-ca', m.el).onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const x = await api('POST', `/api/clients/${id}/access`, { email: e.target.email.value });
+        const msg = t('ca.msg', { name: r.name, url: x.url || location.origin, email: x.email, pw: x.password });
+        $('#ca-out', m.el).innerHTML = `<div class="card" style="margin-top:12px"><p class="small"><b>${t('ca.once')}</b></p><pre class="ca-pre">${esc(msg)}</pre>
+          <div class="row-end"><button type="button" class="btn sm" id="ca-copy">${t('conn.copy')}</button>${navigator.share ? `<button type="button" class="btn sm" id="ca-share">${t('ca.share')}</button>` : ''}</div></div>`;
+        $('#ca-copy', m.el).onclick = async () => { await navigator.clipboard.writeText(msg); toast(t('ca.copied')); };
+        if ($('#ca-share', m.el)) $('#ca-share', m.el).onclick = () => navigator.share({ text: msg }).catch(() => {});
+      } catch (x) { toast(x.message); }
+    };
+    if ($('#ca-off', m.el)) $('#ca-off', m.el).onclick = async () => { if (!confirm(t('ca.revokeQ'))) return; await api('DELETE', `/api/clients/${id}/access`); m.close(); toast(t('ca.revoked')); };
+  }
+
+  /* public profile at /@handle, listed in Find a lawyer (opt-in, facts only) */
+  const starsTxt = (n) => '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n);
+  async function drawDirCard(el) {
+    let r;
+    try { r = await api('GET', '/api/directory/me'); } catch { el.hidden = true; return; }
+    const p = r.profile || { handle: r.suggest, ...r.defaults }, f = (k) => esc(p[k] == null ? '' : p[k]);
+    const url = `${location.origin}/@${p.handle}`;
+    el.innerHTML = `<header><h3>${icon('user')}${t('dir.title')}</h3>${r.profile && r.profile.published ? chip(t('dir.live'), 'ok') : chip(t('dir.hidden'), 'slate')}</header>
+      <p class="small muted">${t(r.region === 'india' ? 'dir.introIn' : 'dir.intro')}</p>
+      ${r.profile && r.profile.published ? `<p class="small"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></p>` : ''}
+      ${r.profile ? `<div class="dir-photo"><img id="dir-img" alt="" ${r.profile.has_photo ? `src="/api/public/photo/${encodeURIComponent(r.profile.handle)}?t=${Date.now()}"` : 'hidden'}>
+        <label class="btn sm">${icon('upload')}${t('dir.photo')}<input type="file" accept="image/*" id="dir-file" hidden></label>
+        ${r.profile.has_photo ? `<button type="button" class="btn sm ghost" id="dir-nophoto">${t('dir.noPhoto')}</button>` : ''}<small class="muted">${t('dir.photoNote')}</small></div>` : ''}
+      <form class="form" id="f-dir">
+        <div class="two"><label>${t('dir.handle')}<input name="handle" value="${f('handle')}" required pattern="[a-z0-9][a-z0-9._]{1,28}[a-z0-9]" autocomplete="off"><small class="muted" id="dir-h"></small></label>
+          <label>${t('dir.name')}<input name="name" value="${f('name')}" required></label></div>
+        <label>${t('dir.headline')}<input name="headline" value="${f('headline')}" maxlength="160" placeholder="${t('dir.headlinePh')}"></label>
+        <label>${t('dir.areas')}<input name="areas" value="${f('areas')}" placeholder="${t('dir.areasPh')}"></label>
+        <div class="two"><label>${t('dir.city')}<input name="city" value="${f('city')}"></label><label>${t('dir.state')}<input name="state" value="${f('state')}"></label></div>
+        <label>${t('dir.courts')}<input name="courts" value="${f('courts')}" placeholder="${t('dir.courtsPh')}"></label>
+        <div class="two"><label>${t('dir.langs')}<input name="languages" value="${f('languages')}" placeholder="English, Hindi"></label><label>${t('dir.since')}<input name="since_year" value="${f('since_year')}" inputmode="numeric" maxlength="4"></label></div>
+        <div class="two"><label>${t('dir.enrol')}<input name="enrolment" value="${f('enrolment')}"></label><label>${t('dir.bar')}<input name="bar" value="${f('bar')}"></label></div>
+        <label>${t('dir.qual')}<input name="qualifications" value="${f('qualifications')}" placeholder="LL.B., LL.M."></label>
+        <label>${t('dir.bio')}<textarea name="bio" rows="4" maxlength="3000">${f('bio')}</textarea></label>
+        <div class="two"><label>${t('dir.email')}<input name="contact_email" type="email" value="${f('contact_email')}"></label><label>${t('dir.phone')}<input name="contact_phone" value="${f('contact_phone')}"></label></div>
+        <label>${t('dir.address')}<input name="address" value="${f('address')}"></label>
+        <label class="check"><input type="checkbox" name="published" ${p.published ? 'checked' : ''}> ${t('dir.publish')}</label>
+        <p class="tiny muted">${t(r.region === 'india' ? 'dir.ruleIn' : 'dir.rule')}</p>
+        <div class="row-end"><button class="btn primary">${t('a.save')}</button></div></form>
+      <h4>${t('dir.reviews')} ${r.stats.n ? `<small class="muted">${r.stats.avg} / 5 · ${t('dir.nReviews', { n: r.stats.n })}</small>` : ''}</h4>
+      <h4>${t('dir.enq')} ${r.enquiries.filter((x) => !x.seen).length ? chip(t('dir.nNew', { n: r.enquiries.filter((x) => !x.seen).length }), 'amber') : ''}</h4>
+      ${r.enquiries.length ? `<ul class="rev-list">${r.enquiries.map((x) => `<li>${x.seen ? '' : chip(t('dir.new'), 'amber')} <b>${esc(x.name)}</b>${x.city ? ` · ${esc(x.city)}` : ''} <small class="muted">${new Date(x.created_at).toLocaleString()}</small>
+        <p>${esc(x.message)}</p><p class="small">${x.email ? `<a href="mailto:${esc(x.email)}">${esc(x.email)}</a>` : ''}${x.email && x.phone ? ' · ' : ''}${x.phone ? `<a href="tel:${esc(x.phone)}">${esc(x.phone)}</a>` : ''}</p></li>`).join('')}</ul>` : `<p class="small muted">${t('dir.noEnq')}</p>`}
+      ${r.reviews.length ? `<ul class="rev-list">${r.reviews.map((x) => `<li><span class="rev-stars">${starsTxt(x.stars)}</span> <small class="muted">${new Date(x.updated_at).toLocaleDateString()}</small>${x.body ? `<p>${esc(x.body)}</p>` : ''}</li>`).join('')}</ul>` : `<p class="small muted">${t('dir.noReviews')}</p>`}`;
+    if (r.enquiries.some((x) => !x.seen)) api('POST', '/api/directory/enquiries/seen').catch(() => {});
+    const file = $('#dir-file', el);
+    if (file) file.onchange = async () => {
+      const f0 = file.files[0]; if (!f0) return;
+      try {
+        const img = await createImageBitmap(f0);
+        const side = Math.min(img.width, img.height), c = document.createElement('canvas'); c.width = c.height = 480;
+        c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 480, 480);
+        await api('PUT', '/api/directory/photo', { data: c.toDataURL('image/jpeg', 0.85) }); drawDirCard(el);
+      } catch (x) { toast(x.message || t('err.photoBad')); }
+    };
+    if ($('#dir-nophoto', el)) $('#dir-nophoto', el).onclick = async () => { await api('PUT', '/api/directory/photo', { data: null }); drawDirCard(el); };
+    const fm = $('#f-dir', el), hint = $('#dir-h', el);
+    let tm;
+    fm.handle.oninput = () => { clearTimeout(tm); tm = setTimeout(async () => { const h = fm.handle.value.trim().toLowerCase(); if (h.length < 3) { hint.textContent = ''; return; }
+      try { const x = await api('GET', `/api/directory/handle/${encodeURIComponent(h)}`); hint.textContent = !x.valid ? t('dir.hBad') : x.free ? `✓ ${location.host}/@${x.handle}` : t('dir.hTaken'); } catch { /* ignore */ } }, 350); };
+    fm.onsubmit = async (e) => {
+      e.preventDefault();
+      const b = Object.fromEntries(new FormData(fm)); b.published = fm.published.checked; b.handle = b.handle.trim().toLowerCase();
+      try { await api('PUT', '/api/directory/me', b); toast(b.published ? t('dir.saved') : t('dir.savedOff')); drawDirCard(el); } catch (x) { toast(x.message); }
+    };
+  }
+  /* a client reviews the lawyers handling their cases: once per lawyer, editable */
+  async function drawRevCard(el) {
+    let r;
+    try { r = await api('GET', '/api/reviews/mine'); } catch { el.hidden = true; return; }
+    if (!r.lawyers.length) { el.hidden = true; return; }
+    el.innerHTML = `<header><h3>${icon('star')}${t('rev.title')}</h3></header><p class="small muted">${t('rev.intro')}</p>
+      ${r.lawyers.map((l) => `<form class="form rev-f" data-l="${l.id}"><b>${esc(l.name)}</b>${l.handle ? ` <a class="small" href="/@${esc(l.handle)}" target="_blank" rel="noopener">@${esc(l.handle)}</a>` : ''}
+        <div class="stars" role="radiogroup">${[1, 2, 3, 4, 5].map((n) => `<label><input type="radio" name="stars" value="${n}" required ${l.review && l.review.stars === n ? 'checked' : ''}><span>${icon('star')}</span></label>`).join('')}</div>
+        <textarea name="body" rows="2" maxlength="1500" placeholder="${t('rev.ph')}">${esc(l.review && l.review.body ? l.review.body : '')}</textarea>
+        <div class="row-end"><span class="muted small">${l.review ? t('rev.yours', { d: new Date(l.review.updated_at).toLocaleDateString() }) : t('rev.once')}</span><button class="btn primary">${l.review ? t('rev.update') : t('rev.send')}</button></div></form>`).join('')}`;
+    $$('.rev-f', el).forEach((fm) => { fm.onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api('PUT', `/api/reviews/${fm.dataset.l}`, { stars: Number(new FormData(fm).get('stars')), body: fm.body.value }); toast(t('rev.thanks')); drawRevCard(el); } catch (x) { toast(x.message); }
+    }; });
+  }
+
   async function drawConnCard(el) {
     if (!el) return;
     const r = await api('GET', '/api/connector').catch(() => ({ on: false }));
@@ -5120,6 +5217,8 @@
             <div class="row-end"><button class="btn sm">${t('a.save')}</button></div></form>
         </section>` : ''}
         ${isStaff() ? '<section class="card span2 ai-card" id="ai-card"></section><section class="card span2" id="conn-card" hidden></section>' : ''}
+        ${['senior', 'partner', 'junior'].includes(S.me.user.role) ? '<section class="card span2" id="dir-card"></section>' : ''}
+        ${isClient() ? '<section class="card span2" id="rev-card"></section>' : ''}
         ${isStaff() ? '<section class="card span2 legal-card" id="legal-card"></section>' : ''}
         ${isClient() ? `<section class="card span2" id="privacy">
           <header><h3>${icon('shield')}${t('me.privacy')}</h3><span class="muted small">${t('me.consentOn', { d: c.at ? ago(c.at) : '—' })}</span></header>
@@ -5154,6 +5253,8 @@
     };
     drawAiCard($('#ai-card', v));
     drawConnCard($('#conn-card', v));
+    if ($('#dir-card', v)) drawDirCard($('#dir-card', v));
+    if ($('#rev-card', v)) drawRevCard($('#rev-card', v));
     drawLegal($('#legal-card', v));
     const fe = $('#f-enrol');
     if (fe) fe.onsubmit = async (e) => {

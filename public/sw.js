@@ -1,6 +1,6 @@
 /* LawSap - service worker: offline app shell and push notifications.
    Case data (/api/) is never cached on the device. */
-const CACHE = 'ld-shell-v56';
+const CACHE = 'ld-shell-v57';
 const SHELL = ['/', '/styles.css?v=28', '/theme.js?v=28', '/i18n.js?v=28', '/app.js?v=28', '/translit.js?v=28', '/pcm-worklet.js?v=28', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

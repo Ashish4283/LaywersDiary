@@ -1583,3 +1583,12 @@ table.sheet-t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .lm-a { margin: 10px 0 0; }
 .lm-a ul { margin: 4px 0 0 18px; font-size: 13px; }
 .desk-head { gap: 12px; }
+
+/* public profile card */
+.dir-photo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 0 14px; }
+.dir-photo img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; }
+.rev-list { list-style: none; padding: 0; display: grid; gap: 10px; }
+.rev-list li { border-top: 1px solid var(--line, #e2e8f0); padding-top: 8px; }
+.rev-list p { margin: 4px 0 0; }
+.rev-stars { color: #c08a14; }
+.ca-pre { white-space: pre-wrap; background: #f6f3ec; padding: 10px; border-radius: 8px; font-size: 13px; }

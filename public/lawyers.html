@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find a lawyer — LawSap</title>
+<meta name="description" content="Describe your problem and find lawyers by practice area, city, court and language. Profiles are written by the lawyers; reviews come only from their own clients.">
+<meta name="theme-color" content="#14254a">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/directory.css?v=1">
+</head>
+<body>
+<header class="dx-top"><div class="wrap">
+  <a class="dx-logo" href="/home"><img src="/icons/icon.svg" alt="">LawSap</a>
+  <nav class="dx-nav"><a href="/lawyers">Find a lawyer</a><a href="#how">How it works</a><a class="cta" href="/home">For lawyers</a></nav>
+</div></header>
+
+<section class="dx-hero"><div class="wrap">
+  <h1>Find the right lawyer for your matter</h1>
+  <p class="sub">Tell us what happened in your own words. We match you with lawyers who practise in that area, near you, in your language.</p>
+  <form class="dx-sbox" id="sf" role="search">
+    <input class="fi" name="q" placeholder="Describe your problem, e.g. my landlord won't return my deposit" aria-label="Describe your problem" autocomplete="off">
+    <input class="fi" name="city" placeholder="City or state" aria-label="City or state" autocomplete="address-level2">
+    <button class="b g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search</button>
+  </form>
+  <div class="dx-quick" id="quick"></div>
+  <div class="dx-trust">
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Profiles written by the lawyers</span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3 2.7 5.5 6 .9-4.4 4.2 1 6L12 16.8 6.6 19.6l1-6L3.3 9.4l6-.9z"/></svg>Reviews only from their own clients</span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16M12 4v16"/></svg>No paid rankings</span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Your enquiry goes only to the lawyer</span>
+  </div>
+</div></section>
+
+<div class="wrap"><div class="dx-areas" id="areas"></div></div>
+
+<div class="wrap dx-body">
+  <aside class="dx-side" id="side" aria-label="Filters">
+    <div class="dx-side-head"><b>Filters</b><button class="b sm" type="button" id="close-f">Done</button></div>
+    <div><h4>Practice area</h4><div class="dx-fl" id="f-areas"></div></div>
+    <div><h4>City</h4><div class="dx-fl" id="f-cities"></div></div>
+    <div><h4>Court</h4><div class="dx-fl" id="f-courts"></div></div>
+    <div><h4>Language</h4><div class="dx-fl" id="f-languages"></div></div>
+    <div><h4>Experience</h4><select class="fi" id="f-years"><option value="">Any</option><option value="5">5+ years</option><option value="10">10+ years</option><option value="20">20+ years</option></select></div>
+    <div id="sortbox" hidden><h4>Sort</h4><select class="fi" id="f-sort"><option value="relevance">Best match</option><option value="rating">Rating</option></select></div>
+    <button class="b sm" type="button" id="clear">Clear all filters</button>
+  </aside>
+  <main>
+    <div class="dx-rhead"><h2 id="rtitle">Lawyers</h2><button class="b sm dx-filters-btn" type="button" id="open-f">Filters</button></div>
+    <div class="dx-chips" id="chips"></div>
+    <div class="dx-list" id="results"></div>
+    <p class="center"><button class="b" id="more" hidden>Show more lawyers</button></p>
+  </main>
+</div>
+
+<section class="dx-sec" id="how"><div class="wrap">
+  <h2>How it works</h2>
+  <div class="dx-steps">
+    <div class="dx-step"><b>1</b><h3>Describe your matter</h3><p class="muted">Write it as you would say it. We find the practice areas it belongs to.</p></div>
+    <div class="dx-step"><b>2</b><h3>Compare lawyers</h3><p class="muted">See areas of practice, courts, languages and experience, and what their own clients say.</p></div>
+    <div class="dx-step"><b>3</b><h3>Send an enquiry</h3><p class="muted">Your message goes straight to the lawyer's office in LawSap, and to nobody else. It is free.</p></div>
+  </div>
+</div></section>
+<section class="dx-sec"><div class="wrap dx-faq">
+  <h2>Questions</h2>
+  <details><summary>How is the order of results decided?</summary><p>Only by how closely a profile matches what you searched for: practice area, city, court and language. Equal matches are shuffled every day. No lawyer can pay to appear higher, and we never label anyone "best".</p></details>
+  <details><summary>Who can write a review?</summary><p>Only a client whom the lawyer's own chamber has added in LawSap, for a case that lawyer handled. Each client can review a lawyer once and can edit it later. Reviews are shown as "Verified client", without the client's name.</p></details>
+  <details><summary>Does contacting a lawyer cost anything?</summary><p>No. Sending an enquiry is free and does not create a lawyer–client relationship until the lawyer agrees to act for you.</p></details>
+  <details><summary>Who writes the profiles?</summary><p>Each lawyer writes and publishes their own profile. LawSap does not recommend or rate lawyers itself.</p></details>
+</div></section>
+
+<footer class="dx-foot"><div class="wrap">
+  <p><a href="/home">LawSap for lawyers</a> · <a href="/legal/terms.html">Terms</a> · <a href="/legal/privacy.html">Privacy</a> · Country: <b class="country">India</b> · <a href="https://lawsap.com/choose">Change country</a></p>
+  <p class="note in" hidden>Information on this page is published by advocates themselves. In keeping with the Bar Council of India Rules, LawSap does not advertise, rank or recommend advocates, and results are not an indication of merit. This is not legal advice.</p>
+  <p class="note intl" hidden>Information on this page is published by lawyers themselves. LawSap is not a lawyer referral service and does not give legal advice.</p>
+  <p class="note">LawSap is a product of Creative4AI.</p>
+</div></footer>
+<script src="/site.js?v=3"></script>
+<script src="/lawyers.js?v=2"></script>
+<script src="/assistant.js?v=1"></script>
+</body>
+</html>

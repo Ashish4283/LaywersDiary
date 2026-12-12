@@ -7,12 +7,13 @@
 <meta name="description" content="LawSap: one diary of hearings and deadlines for the whole chamber, with reminders, case files, the law library, drafting in English and Hindi, scanning, evidence photographs, outsourced services and accounts.">
 <meta name="theme-color" content="#14254a">
 <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/site.css?v=4">
+<link rel="stylesheet" href="/site.css?v=5">
 </head>
 <body>
 <header class="top"><div class="wrap">
   <a class="logo" href="/home"><img src="/icons/icon.svg" alt="">LawSap</a>
   <nav>
+    <a href="/lawyers"><b>Find a lawyer</b></a>
     <a class="hide-s" href="#features">Features</a>
     <a class="hide-s" href="#pricing">Pricing</a>
     <a class="hide-s" href="#trust">Confidentiality</a>
@@ -22,8 +23,21 @@
   </nav>
 </div></header>
 
-<section class="hero"><div class="wrap">
-  <p class="kicker in">For advocates, chambers and law firms in India</p><p class="kicker intl" hidden>For law firms and attorneys in the <span class="country">United States</span></p>
+<section class="hero hero2"><div class="wrap h2grid">
+  <div class="h2-pub">
+    <p class="kicker">Need a lawyer?</p>
+    <h1 class="h2-t">Find the right lawyer for your matter</h1>
+    <p class="sub">Describe what happened in your own words. See lawyers who practise in that area, near you, in your language, and contact them free.</p>
+    <form class="h2-search" action="/lawyers" method="get" role="search">
+      <input name="q" placeholder="e.g. cheque bounce, divorce, property dispute" aria-label="What do you need" required>
+      <input name="city" placeholder="City" aria-label="City">
+      <button class="btn gold">Find lawyers</button>
+    </form>
+    <p class="h2-chips"><a href="/lawyers?q=family">Family</a><a href="/lawyers?q=property">Property</a><a href="/lawyers?q=criminal">Criminal</a><a href="/lawyers?q=consumer">Consumer</a><a href="/lawyers?q=employment">Employment</a><a href="/lawyers?q=corporate">Business</a></p>
+    <small>Profiles are written by the lawyers. Reviews come only from their own clients. No paid rankings.</small>
+  </div>
+  <div class="h2-law">
+    <p class="kicker in">For advocates, chambers and law firms in India</p><p class="kicker intl" hidden>For law firms and attorneys in the <span class="country">United States</span></p>
   <p class="soon intl-soon" hidden>Opening soon in the <span class="country">United States</span>. The live demo is open now.</p>
   <h1 class="in">Every date, every file, the whole chamber — in one diary.</h1><h1 class="intl" hidden>Every date, every file, the whole firm — in one diary.</h1>
   <p class="sub in">Hearings and deadlines with reminders for everyone who needs them, complete case files, the bare acts and drafting in English and Hindi, scanning, evidence photographs, outsourced work and accounts. Built for the way Indian courts actually run.</p>
@@ -33,6 +47,7 @@
     <a class="btn ghost demo-link" href="https://law.creative4ai.com" target="_blank" rel="noopener">▶ Watch the live demo</a>
   </div>
   <small>The demo is a full working copy filled with fictional cases. Open it, sign in with one click, and try everything.</small>
+  </div>
 </div></section>
 
 <section class="block" id="features"><div class="wrap">
@@ -104,7 +119,7 @@
   <p class="country-line">Country: <b class="country">India</b> · <a href="https://lawsap.com/choose">Change country</a></p>
 </div></footer>
 
-<script src="/site.js?v=3"></script>
+<script src="/site.js?v=4"></script>
 <script src="/home.js?v=3"></script>
 </body>
 </html>

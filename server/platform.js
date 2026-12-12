@@ -420,6 +420,10 @@ export function mountPlatform(app, d) {
         const r = await fetch(`${(process.env.LAWSAP_AI_BASE || 'https://api.anthropic.com').replace(/\/v1\/?$/, '')}/v1/models`, { headers: { 'x-api-key': v, 'anthropic-version': '2023-06-01' }, signal: AbortSignal.timeout(10_000) });
         return { ok: r.ok };
       }
+      if (name === 'QWEN_API_KEY') {
+        const r = await fetch(`${(process.env.QWEN_BASE || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1').replace(/\/$/, '')}/models`, { headers: { Authorization: `Bearer ${v}` }, signal: AbortSignal.timeout(10_000) });
+        return { ok: r.ok };
+      }
     } catch { return { ok: false }; }
     return null;
   }

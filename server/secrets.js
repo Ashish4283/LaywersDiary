@@ -11,6 +11,8 @@ export const CATALOG = [
     help: 'Stripe Dashboard → Developers → Webhooks → Add endpoint {APP_URL}/api/platform/stripe/webhook with the checkout.session.* events, then reveal its signing secret (whsec_…).' },
   { name: 'LAWSAP_AI_KEY', group: 'Claude included in Pro 3', label: 'Anthropic API key', pattern: /^sk-ant-[A-Za-z0-9_-]{20,}$/,
     help: 'console.anthropic.com → API keys → Create key (sk-ant-…). Set a monthly spend limit there as well.' },
+  { name: 'QWEN_API_KEY', group: 'Find-a-lawyer assistant (Qwen)', label: 'Qwen API key', pattern: /^sk-[A-Za-z0-9_-]{16,}$/,
+    help: 'Alibaba Cloud Model Studio (DashScope, international) → API keys (sk-…). The portal uses qwen-plus by default; QWEN_BASE and QWEN_MODEL in the env file change the endpoint or model (any OpenAI-compatible Qwen host, e.g. OpenRouter).' },
 ];
 const byName = new Map(CATALOG.map((c) => [c.name, c]));
 
