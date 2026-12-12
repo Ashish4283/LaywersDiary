@@ -4113,7 +4113,8 @@
     for (const [k, val] of Object.entries(pre)) { if (val && typeof val === 'object') pre[k] = val[lang0] ?? val.en; }
     const st = { T, ctx, prov, provision, id: saved ? saved.id : null, title: saved ? saved.title : null,
       lang: lang0, values: saved ? saved.fields || {} : pre,
-      body: saved && saved.body ? cleanHtml(saved.body) : null, changed: false };
+      body: saved && saved.body ? cleanHtml(saved.body) : null, changed: false,
+      status: saved ? saved.status || 'draft' : 'draft', approvedBy: saved ? saved.approved_by_name : null, approvedAt: saved ? saved.approved_at : null };
     drawEditor(v, st);
   }
 
@@ -4162,6 +4163,8 @@
           <button type="button" class="btn sm ${isPro3() ? '' : 'locked'}" id="ed-ai" title="${t('ai.btnTip')}">✦ <span class="lbl">${t('ai.btn')}</span>${isPro3() ? '' : ' <i class="pro-tag">PRO 3</i>'}</button>
           <button type="button" class="btn sm" id="ed-print">${icon('print')}<span class="lbl">${t('dr.print')}</span></button>
           <button type="button" class="btn sm" id="ed-word">${icon('download')}<span class="lbl">Word</span></button>
+          <span id="ed-badge"></span>
+          <button type="button" class="btn sm" id="ed-check" title="${t('chk.tip')}">${icon('check')}<span class="lbl">${t('chk.btn')}</span></button>
           <button type="button" class="btn primary sm" id="ed-save">${icon('check')}${t('a.save')}</button>
         </div>
       </div>
@@ -4290,15 +4293,80 @@
     hb.onclick = () => setHindi(!(window.Translit && window.Translit.on));
     setHindi(store.get('ld-hindi-typing') === '1' || (store.get('ld-hindi-typing') === null && st.lang === 'hi'));
     if (window.Translit) window.Translit.attach(v);
-    $('#ed-save', v).onclick = async () => {
-      const payload = { case_id: c.case.id, template: T.id, provision: st.provision, lang: st.lang, title: titleText(), fields: st.values, body: st.body };
-      try {
-        if (st.id) await api('PATCH', `/api/drafts/${st.id}`, payload);
-        else { const r = await api('POST', '/api/drafts', payload); st.id = r.id; history.replaceState(null, '', `#/draft/${r.id}`); }
-        st.changed = false;
-        toast(t('dr.saved'));
-      } catch (x) { toast(x.message); }
+    // the draft's standing: Draft, Checked, Approved (by whom). Any change after approval withdraws it.
+    const badge = () => {
+      const b = $('#ed-badge', v);
+      if (!b) return;
+      b.innerHTML = st.status === 'approved' ? chip(`✓ ${t('chk.approved')}${st.approvedBy ? ` · ${esc(st.approvedBy)}` : ''}`, 'ok')
+        : st.status === 'checked' ? chip(t('chk.checked'), 'blue') : chip(t('chk.draft'), 'slate');
     };
+    badge();
+    const saveDraft = async (quiet) => {
+      const payload = { case_id: c.case.id, template: T.id, provision: st.provision, lang: st.lang, title: titleText(), fields: st.values, body: st.body };
+      if (st.id) {
+        const r = await api('PATCH', `/api/drafts/${st.id}`, payload);
+        if (st.status === 'approved' && r.status === 'draft') toast(t('chk.withdrawn'));
+        st.status = r.status || st.status;
+      } else { const r = await api('POST', '/api/drafts', payload); st.id = r.id; st.status = 'draft'; history.replaceState(null, '', `#/draft/${r.id}`); }
+      st.changed = false;
+      badge();
+      if (!quiet) toast(t('dr.saved'));
+    };
+    $('#ed-save', v).onclick = async () => { try { await saveDraft(); } catch (x) { toast(x.message); } };
+    $('#ed-check', v).onclick = async () => {
+      try { if (!st.id || st.changed) await saveDraft(true); } catch (x) { toast(x.message); return; }
+      checkPanel();
+    };
+    // the checks, the second AI's opinion and the approval, all on the text exactly as it will print
+    async function checkPanel() {
+      const text = () => paper.innerText.replace(/\u00a0/g, ' ');
+      const m = modal(t('chk.title'), `<div class="chk" id="chk"><p class="muted">${t('chk.running')}</p></div>`, { wide: true });
+      const box = $('#chk', m.el);
+      const lv = { error: ['danger', t('chk.lvError')], warn: ['amber', t('chk.lvWarn')], info: ['slate', t('chk.lvInfo')] };
+      const list = (fs) => (fs.length ? `<ul class="chk-list">${fs.map((x) => `<li class="chk-${x.level}">${chip(lv[x.level][1], lv[x.level][0])} ${esc(x.text)}
+        ${x.quote ? `<q>${esc(x.quote)}</q>` : ''}${x.basis ? `<small class="muted">${t('chk.basis')}: ${esc(x.basis)}</small>` : ''}</li>`).join('')}</ul>` : `<p class="ok-txt">${icon('check')}${t('chk.nothing')}</p>`);
+      let check;
+      const draw = () => {
+        const own = check.own, ai = check.ai, errors = own ? own.counts.error : 1;
+        const toAccept = (own ? own.counts.warn : 0) + (ai ? ai.findings.length : 0);
+        const canApprove = ['senior', 'partner', 'junior'].includes(S.me.user.role);
+        box.innerHTML = `<section><h4>1. ${t('chk.ownH')}</h4><p class="small muted">${t('chk.ownSub')}</p>${own ? list(own.findings) : ''}</section>
+          <section><h4>2. ${t('chk.aiH')}</h4><p class="small muted">${t('chk.aiSub')}</p>
+            ${ai ? `${list(ai.findings)}<p class="tiny muted">${t('chk.aiBy', { p: esc(ai.provider), m: esc(ai.model), who: esc(ai.by) })}</p>` : ''}
+            ${isPro3() ? `<button type="button" class="btn sm" id="chk-ai">✦ ${t(ai ? 'chk.aiAgain' : 'chk.aiRun')}</button>` : `<p class="small muted">${t('chk.aiPro3')}</p>`}
+            <p class="small" id="chk-aimsg"></p></section>
+          <section><h4>3. ${t('chk.apH')}</h4>
+            ${st.status === 'approved' ? `<p class="ok-txt">${icon('check')}${t('chk.apDone', { who: esc(st.approvedBy || ''), when: st.approvedAt ? fTime(isoOf(st.approvedAt)) : '' })}</p>
+              ${canApprove ? `<button type="button" class="btn sm ghost" id="chk-un">${t('chk.unapprove')}</button>` : ''}`
+            : !canApprove ? `<p class="small muted">${t('chk.apOnly')}</p>`
+            : errors ? `<p class="warn-txt">${icon('alert')}${t('chk.apFix', { n: errors })}</p>`
+            : `${toAccept ? `<label class="ai-accept"><input type="checkbox" id="chk-acc"><span>${t('chk.apAccept', { n: toAccept })}</span></label>` : ''}
+              <p class="small muted">${t('chk.apNote')}</p><button type="button" class="btn primary" id="chk-ap">${icon('check')}${t('chk.approve')}</button>`}
+            <p class="small warn-txt" id="chk-apmsg"></p></section>`;
+        const aiB = $('#chk-ai', box);
+        if (aiB) aiB.onclick = async () => {
+          aiB.disabled = true; $('#chk-aimsg', box).textContent = t('chk.aiRunning');
+          try { check = (await api('POST', `/api/drafts/${st.id}/aicheck`, { text: text() })).check; draw(); }
+          catch (x) { aiB.disabled = false; $('#chk-aimsg', box).innerHTML = `<span class="warn-txt">${esc(x.message)}</span>${['aiNotSet', 'aiNoKey'].includes(x.code) ? ` <a href="#/me">${t('ai.setUp')}</a>` : ''}`; }
+        };
+        const ap = $('#chk-ap', box);
+        if (ap) ap.onclick = async () => {
+          const acc = $('#chk-acc', box);
+          if (acc && !acc.checked) { $('#chk-apmsg', box).textContent = t('err.draftAcceptWarnings'); return; }
+          try {
+            const r = await api('POST', `/api/drafts/${st.id}/approve`, { text: text(), accept: Boolean(acc && acc.checked) });
+            Object.assign(st, { status: 'approved', approvedBy: r.approved_by_name, approvedAt: new Date().toISOString() });
+            badge(); toast(t('chk.approvedToast')); draw();
+          } catch (x) { $('#chk-apmsg', box).textContent = x.message; }
+        };
+        const un = $('#chk-un', box);
+        if (un) un.onclick = async () => { await api('POST', `/api/drafts/${st.id}/unapprove`); st.status = 'checked'; badge(); draw(); };
+      };
+      try {
+        const r = await api('POST', `/api/drafts/${st.id}/check`, { text: text() });
+        check = r.check; st.status = r.status; badge(); draw();
+      } catch (x) { box.innerHTML = `<p class="warn-txt">${esc(x.message)}</p>`; }
+    }
     $('#ed-print', v).onclick = () => window.print();
     $('#ed-word', v).onclick = () => {
       const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
@@ -4740,7 +4808,7 @@
   }
   async function drawUpi(el, isHead) {
     const r = await api('GET', '/api/billing/upi');
-    el.innerHTML = `<header class="spot-h"><h3>${icon('wallet')}${t('bill.upiH')}</h3>${r.upi_id ? chip(t('ai.ready'), 'green') : chip(t('ai.notSet'), 'slate')}</header>
+    el.innerHTML = `<header class="spot-h"><h3>${icon('wallet')}${t('bill.upiH')}</h3>${r.upi_id ? chip(t('ai.ready'), 'ok') : chip(t('ai.notSet'), 'slate')}</header>
       <p class="small muted">${t('bill.upiNote')}</p>
       ${isHead ? `<form class="form" id="f-upi"><div class="two"><label>${t('bill.upiId')}<input name="upi_id" value="${esc(r.upi_id)}" placeholder="name@okhdfcbank" spellcheck="false" autocomplete="off"></label>
         <label>${t('bill.upiName')}<input name="upi_name" value="${esc(r.upi_name)}" maxlength="80"></label></div>
@@ -4832,7 +4900,7 @@
         <p class="small muted">${t('ai.inclDay', { u: num(inc.day_used), l: num(inc.day_limit) })}</p>${own ? `<p class="small muted">${t('ai.inclOwn')}</p>` : ''}`
       : `<p class="small muted">${t('ai.inclOff')}</p>`}<p class="tiny muted">${t('ai.brand')}</p></section>
       <div id="ai-usage"></div><h4>${t('ai.ownH')}</h4>`;
-    el.innerHTML = `${head(own || inc.on ? chip(t('ai.ready'), 'green') : chip(t('ai.notSet'), 'slate'))}
+    el.innerHTML = `${head(own || inc.on ? chip(t('ai.ready'), 'ok') : chip(t('ai.notSet'), 'slate'))}
       ${incl}<p class="small muted">${t('ai.intro')}</p>
       <form class="form" id="f-ai" autocomplete="off">
         <div class="two"><label>${t('ai.provider')}<select name="provider">${a.providers.map((p) => `<option value="${p.id}" ${p.id === prov ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>

@@ -1559,3 +1559,11 @@ table.sheet-t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .ai-meter i { display: block; height: 100%; background: linear-gradient(90deg, #14254a, #c9a227); }
 .ai-usage { margin: 4px 0 12px; padding-left: 18px; font-size: 13px; }
 .tiny { font-size: 11px; }
+/* draft check and approval */
+.chk section { margin-bottom: 14px; }
+.chk h4 { margin: 0 0 4px; }
+.chk-list { list-style: none; padding: 0; margin: 6px 0; }
+.chk-list li { padding: 6px 0; border-bottom: 1px solid var(--line, #e2e8f0); font-size: 14px; }
+.chk-list q { display: block; margin: 3px 0 0 4px; font-style: italic; color: var(--muted, #64748b); font-size: 13px; }
+.chk-list small { display: block; margin-left: 4px; }
+#ed-badge .chip { white-space: nowrap; }

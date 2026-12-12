@@ -468,6 +468,16 @@ const COLUMNS = [
   'ALTER TABLE users ADD COLUMN IF NOT EXISTS profile TEXT DEFAULT NULL',
   // cases: what drafts need beyond the diary — the presiding officer, place, party labels and descriptions
   'ALTER TABLE cases ADD COLUMN IF NOT EXISTS judge_hi VARCHAR(160) DEFAULT NULL',
+  // drafts: checked (LawSap's own checks, and optionally a second AI) and approved by an advocate, on the exact text
+  "ALTER TABLE drafts ADD COLUMN IF NOT EXISTS status VARCHAR(10) NOT NULL DEFAULT 'draft'",
+  'ALTER TABLE drafts ADD COLUMN IF NOT EXISTS check_json MEDIUMTEXT DEFAULT NULL',
+  'ALTER TABLE drafts ADD COLUMN IF NOT EXISTS check_sha CHAR(64) DEFAULT NULL',
+  'ALTER TABLE drafts ADD COLUMN IF NOT EXISTS checked_by INT DEFAULT NULL',
+  'ALTER TABLE drafts ADD COLUMN IF NOT EXISTS checked_at TIMESTAMP NULL DEFAULT NULL',
+  'ALTER TABLE drafts ADD COLUMN IF NOT EXISTS approved_by INT DEFAULT NULL',
+  'ALTER TABLE drafts ADD COLUMN IF NOT EXISTS approved_at TIMESTAMP NULL DEFAULT NULL',
+  'ALTER TABLE drafts ADD COLUMN IF NOT EXISTS approved_sha CHAR(64) DEFAULT NULL',
+  'ALTER TABLE drafts ADD COLUMN IF NOT EXISTS approved_text MEDIUMTEXT DEFAULT NULL',
   'ALTER TABLE cases ADD COLUMN IF NOT EXISTS court_place VARCHAR(120) DEFAULT NULL',
   'ALTER TABLE cases ADD COLUMN IF NOT EXISTS court_place_hi VARCHAR(120) DEFAULT NULL',
   'ALTER TABLE spot_sets ADD COLUMN IF NOT EXISTS ref_no VARCHAR(80) DEFAULT NULL AFTER case_id',

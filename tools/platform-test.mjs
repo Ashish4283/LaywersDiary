@@ -116,15 +116,36 @@ if (am2.chamber.email) {
   }
 }
 
+// a draft is checked against the case record and the law library, and approved by an advocate on its exact text
+const dr = await a('POST', '/api/drafts', { case_id: ca.data.id, template: 'general', lang: 'en', title: 'Reply', fields: {}, body: '<p>x</p>' });
+ok(dr.status === 200, 'Alpha saves a draft');
+const bad1 = `CS ${n}/2026. Secret Client A versus Opponent. Under Section 9999 of BNS and Order 39 Rule 1 CPC. Relied on AIR 2019 SC 1. Name [______].`;
+const ck1 = await a('POST', `/api/drafts/${dr.data.id}/check`, { text: bad1 });
+const codes = ck1.data.check.own.findings.map((x) => x.code);
+ok(ck1.status === 200 && codes.includes('noCite') && codes.includes('judgment') && codes.includes('blanks') && !codes.includes('party') && !codes.includes('caseNo'),
+  `the check finds the false section, the judgment and the blank (${codes.join(', ')})`);
+ok((await a('POST', `/api/drafts/${dr.data.id}/approve`, { text: bad1, accept: true })).data.error === 'draftHasErrors', 'a draft with an error cannot be approved');
+const good = `CS ${n}/2026. Secret Client A versus Opponent. Under Order 39 Rule 1 CPC and Section 151 of the Code of Civil Procedure. Name [______].`;
+ok((await a('POST', `/api/drafts/${dr.data.id}/approve`, { text: good, accept: true })).data.error === 'draftCheckFirst', 'text that was not checked cannot be approved');
+await a('POST', `/api/drafts/${dr.data.id}/check`, { text: good });
+ok((await a('POST', `/api/drafts/${dr.data.id}/approve`, { text: good })).data.error === 'draftAcceptWarnings', 'the blank must be accepted on purpose');
+ok((await c('POST', `/api/drafts/${dr.data.id}/approve`, { text: good, accept: true })).status === 403, 'a clerk cannot approve');
+const apv = await a('POST', `/api/drafts/${dr.data.id}/approve`, { text: good, accept: true });
+ok(apv.status === 200 && (await a('GET', `/api/drafts/${dr.data.id}`)).data.draft.status === 'approved', 'the advocate approves it');
+const ch = await a('PATCH', `/api/drafts/${dr.data.id}`, { body: '<p>changed</p>' });
+ok(ch.data.status === 'draft' && (await a('GET', `/api/drafts/${dr.data.id}`)).data.draft.status === 'draft', 'changing the draft withdraws the approval');
+ok((await b('POST', `/api/drafts/${dr.data.id}/check`, { text: good })).status === 404, 'Beta cannot check Alpha\'s draft');
+
 // Claude included in Pro 3 (the server runs with LAWSAP_AI_KEY=test-key, LAWSAP_AI_BASE pointing at the fake below,
-// and LAWSAP_AI_MONTH_TOKENS=3000; the fake answers every request with 1,500 + 500 tokens)
+// and LAWSAP_AI_MONTH_TOKENS=5000; the fake answers every request with 1,500 + 500 tokens)
 if (process.env.AI_MOCK_PORT) {
   const http = await import('node:http');
   const calls = [];
   const fake = http.createServer((req, res) => { let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => {
     calls.push({ key: req.headers['x-api-key'], body: JSON.parse(b || '{}') });
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'It is most respectfully submitted that [______].' }], usage: { input_tokens: 1500, output_tokens: 500 } }));
+    const verify = String(JSON.parse(b || '{}').system || '').startsWith('You check');
+    res.end(JSON.stringify({ content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: verify ? 'MEDIUM | Secret Client A | The relief asked is not stated | not in record' : 'It is most respectfully submitted that [______].' }], usage: { input_tokens: 1500, output_tokens: 500 } }));
   }); }).listen(Number(process.env.AI_MOCK_PORT), '127.0.0.1');
   const ask = (s) => s('POST', '/api/ai/draft', { case_id: ca.data.id, action: 'write', instruction: 'Write the opening paragraph' });
   ok((await a('GET', '/api/ai')).data.included.on === false && (await ask(a)).status === 402, 'on Pro 2 there is no included AI');
@@ -133,21 +154,25 @@ if (process.env.AI_MOCK_PORT) {
   ok(p3 && p3.amount === 249900, `Pro 3 costs ₹2,499 (${p3 && p3.amount})`);
   await admin('POST', `/api/platform/admin/payments/${p3.id}`, { decision: 'verify' });
   const ai0 = (await a('GET', '/api/ai')).data.included;
-  ok(ai0.on && ai0.month_used === 0 && ai0.month_limit === 3000, 'the moment payment is verified, Claude is ready with the full allowance');
+  ok(ai0.on && ai0.month_used === 0 && ai0.month_limit === 5000, 'the moment payment is verified, Claude is ready with the full allowance');
   const d1 = await ask(a);
   ok(d1.status === 200 && d1.data.source === 'included' && d1.data.tokens === 2000 && d1.data.text.includes('respectfully'), `a draft with the included Claude (${d1.status} ${JSON.stringify(d1.data).slice(0, 80)})`);
   ok(calls.length === 1 && calls[0].key === 'test-key' && calls[0].body.model === 'claude-sonnet-5-5' && calls[0].body.output_config?.effort === 'low', 'sent with LawSap\'s key, Sonnet 5.5, low effort');
-  ok((await ask(c)).status === 200, 'the clerk drafts too (2,000 + 2,000 = 4,000 tokens, now over 3,000)');
+  const ac1 = await a('POST', `/api/drafts/${dr.data.id}/aicheck`, { text: good });
+  ok(ac1.status === 200 && ac1.data.check.ai.findings.length === 1 && ac1.data.check.ai.findings[0].level === 'warn' && calls[1].body.system.startsWith('You check'),
+    `a second AI checks the draft and lists one point (${ac1.status} ${JSON.stringify(ac1.data).slice(0, 80)})`);
+  ok((await ask(c)).status === 200, 'the clerk drafts too (2,000 x 3 = 6,000 tokens, now over 5,000)');
   const d3 = await ask(a);
-  ok(d3.status === 429 && d3.data.error === 'aiMonthUsed' && calls.length === 2, 'the next request is refused before calling Claude: allowance used');
+  ok(d3.status === 429 && d3.data.error === 'aiMonthUsed' && calls.length === 3, 'the next request is refused before calling Claude: allowance used');
   const us = (await a('GET', '/api/ai/usage')).data;
-  ok(us.people.length === 2 && us.included.month_used === 4000, 'the head sees use by person (2 people, 4,000 tokens)');
+  ok(us.people.length === 2 && us.included.month_used === 6000, 'the head sees use by person (2 people, 6,000 tokens)');
   ok((await c('GET', '/api/ai/usage')).data.people.length === 1, 'the clerk sees only their own use');
   const ac = (await admin('GET', '/api/platform/admin/ai')).data;
   const mine = ac.chambers.find((x) => (x.chamber || '').startsWith('Alpha Chambers'));
-  ok(mine && Number(mine.tokens) === 4000 && Number(mine.cost_micro) === 2 * (1500 * 2 + 500 * 10), `admin sees the cost: ${mine && mine.cost_micro} millionths of a dollar`);
+  ok(mine && Number(mine.tokens) === 6000 && Number(mine.cost_micro) === 3 * (1500 * 2 + 500 * 10), `admin sees the cost: ${mine && mine.cost_micro} millionths of a dollar`);
   ok((await A('GET', '/api/platform/admin/ai')).status === 403, 'a chamber cannot see the AI cost page');
   ok((await b('GET', '/api/ai')).data.included.on === false, 'Beta (Pro) has no included AI');
+  ok((await a('POST', `/api/drafts/${dr.data.id}/aicheck`, { text: good })).data.error === 'aiMonthUsed', 'the AI second check counts against the same allowance');
   fake.close();
 }
 

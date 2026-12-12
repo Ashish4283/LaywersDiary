@@ -34,6 +34,7 @@ import { seedDemo, isEmpty, DEMO_LOGINS, CONSENT_VERSION, DEMO_PASSWORD } from '
 import { notify, runReminders, startReminderClock, nextCourtDay, vapidPublicKey, sendPush, latestConsent, leadIds, deskIds, awayConflicts, M } from './notify.js';
 import { zone } from './util.js';
 import { mountMailout } from './mailout.js';
+import { checkDraft, VERIFY_SYSTEM, parseVerify } from './draftcheck.js';
 import { REGION, regionInfo, validZone } from './region.js';
 import { todayIST, addDays, daysBetween, weekday, isDate, isTime, str, verifyPassword, hashPassword, signSession, readSession, parseCookies, PURPOSES, STAGES } from './util.js';
 
@@ -858,7 +859,7 @@ app.get('/api/drafting/:caseId', auth(...STAFF), pro, wrap(async (req, res) => {
   res.json(await draftingContext(c, { freeDays: (lawyer, from, court) => bestFreeDays(lawyer, from, court) }));
 }));
 
-const draftRow = (d) => ({ ...d, fields: parse(d.fields) });
+const draftRow = (d) => { const { approved_text, ...rest } = d; return { ...rest, fields: parse(d.fields), check: parse(d.check_json), check_json: undefined }; };
 async function loadDraft(u, id) {
   const [[d]] = await pool.query('SELECT * FROM drafts WHERE id = ?', [Number(id) || 0]);
   const c = d && await loadCase(u, d.case_id);
@@ -868,7 +869,7 @@ app.get('/api/drafts', auth(...STAFF), pro, wrap(async (req, res) => {
   const where = [], params = [];
   if (Number(req.query.case)) { where.push('d.case_id = ?'); params.push(Number(req.query.case)); }
   if (req.user.role === 'junior') { where.push('c.lawyer_id = ?'); params.push(req.user.id); }
-  const [rows] = await pool.query(`SELECT d.id, d.case_id, d.template, d.provision, d.lang, d.title, d.created_at, d.updated_at,
+  const [rows] = await pool.query(`SELECT d.id, d.case_id, d.template, d.provision, d.lang, d.title, d.status, d.created_at, d.updated_at,
       c.case_no, c.petitioner, c.respondent, us.name AS updated_by_name
     FROM drafts d JOIN cases c ON c.id = d.case_id LEFT JOIN users us ON us.id = COALESCE(d.updated_by, d.created_by)
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY d.updated_at DESC LIMIT 100`, params);
@@ -877,7 +878,8 @@ app.get('/api/drafts', auth(...STAFF), pro, wrap(async (req, res) => {
 app.get('/api/drafts/:id', auth(...STAFF), pro, wrap(async (req, res) => {
   const { d } = await loadDraft(req.user, req.params.id);
   if (!d) return bad(res, 'notFound', 404);
-  res.json({ draft: draftRow(d) });
+  const [[ap]] = await pool.query('SELECT name FROM users WHERE id = ?', [d.approved_by || 0]);
+  res.json({ draft: { ...draftRow(d), approved_by_name: ap ? ap.name : null } });
 }));
 const draftInput = (b) => ({
   lang: b.lang === 'hi' ? 'hi' : 'en', title: str(b.title, 250), provision: /^[a-z0-9:-]{1,40}$/.test(String(b.provision || '')) ? b.provision : null,
@@ -903,10 +905,11 @@ app.patch('/api/drafts/:id', auth(...STAFF), pro, wrap(async (req, res) => {
   const b = req.body || {};
   const f = draftInput({ lang: b.lang ?? d.lang, title: b.title ?? d.title, provision: b.provision ?? d.provision,
     fields: b.fields ?? parse(d.fields), body: b.body !== undefined ? b.body : d.body });
-  await pool.query('UPDATE drafts SET lang = ?, title = ?, provision = ?, fields = ?, body = ?, updated_by = ? WHERE id = ?',
+  const changed = f.body !== d.body || f.fields !== (d.fields || '{}') || f.lang !== d.lang;
+  await pool.query(`UPDATE drafts SET lang = ?, title = ?, provision = ?, fields = ?, body = ?, updated_by = ?${changed ? ", status = 'draft'" : ''} WHERE id = ?`,
     [f.lang, f.title || d.title, f.provision, f.fields, f.body, u.id, d.id]);
-  await audit(u.id, 'draft.save', f.title || d.title, c.id);
-  res.json({ ok: true });
+  await audit(u.id, 'draft.save', `${f.title || d.title}${changed && d.status === 'approved' ? ' (changed after approval: approval withdrawn)' : ''}`, c.id);
+  res.json({ ok: true, status: changed ? 'draft' : d.status });
 }));
 app.delete('/api/drafts/:id', auth(...STAFF), pro, wrap(async (req, res) => {
   const u = req.user;
@@ -916,6 +919,91 @@ app.delete('/api/drafts/:id', auth(...STAFF), pro, wrap(async (req, res) => {
   await pool.query('DELETE FROM drafts WHERE id = ?', [d.id]);
   await audit(u.id, 'draft.delete', d.title, c.id);
   res.json({ ok: true });
+}));
+
+/* ---------------------------------------------- checking and approving a draft --- */
+// The checks and the approval are on the exact text of the draft as printed (sent by the editor), kept by its fingerprint:
+// change one word and the draft goes back to 'draft'. What was approved is kept word for word.
+const shaText = (t) => crypto.createHash('sha256').update(String(t), 'utf8').digest('hex');
+const draftText = (b) => (typeof b.text === 'string' ? b.text.slice(0, 400_000) : '');
+async function knownDates(caseId) {
+  const [h] = await pool.query("SELECT DATE_FORMAT(hearing_date, '%Y-%m-%d') d FROM hearings WHERE case_id = ?", [caseId]);
+  return h.map((x) => x.d);
+}
+app.post('/api/drafts/:id/check', auth(...STAFF), pro, wrap(async (req, res) => {
+  const u = req.user;
+  const { d, c } = await loadDraft(u, req.params.id);
+  if (!d || !canEdit(u, c)) return bad(res, 'notFound', 404);
+  const text = draftText(req.body || {});
+  if (!text.trim()) return bad(res, 'missingFields');
+  const sha = shaText(text);
+  const own = checkDraft(text, c, { dates: await knownDates(c.id) });
+  const prev = parse(d.check_json) || {};
+  const check = { own: { ...own, at: new Date().toISOString(), by: u.name }, ai: prev.ai && prev.ai.sha === sha ? prev.ai : null, sha };
+  const status = d.status === 'approved' && d.approved_sha === sha ? 'approved' : 'checked';
+  await pool.query('UPDATE drafts SET status = ?, check_json = ?, check_sha = ?, checked_by = ?, checked_at = NOW() WHERE id = ?', [status, JSON.stringify(check), sha, u.id, d.id]);
+  await audit(u.id, 'draft.check', `${d.title}: ${own.counts.error} to fix, ${own.counts.warn} to look at`, c.id);
+  res.json({ ok: true, status, check });
+}));
+// the second opinion: another AI reads the draft against the case record and lists problems (it does not rewrite)
+app.post('/api/drafts/:id/aicheck', auth(...STAFF), pro3, wrap(async (req, res) => {
+  const u = req.user;
+  if (limited(`ai:${u.id}`, 60, 60 * 60_000)) return bad(res, 'tooMany', 429);
+  const { d, c } = await loadDraft(u, req.params.id);
+  if (!d || !canEdit(u, c)) return bad(res, 'notFound', 404);
+  const text = draftText(req.body || {});
+  if (!text.trim()) return bad(res, 'missingFields');
+  const sha = shaText(text);
+  const pick = await aiPick(u);
+  if (pick.err) return bad(res, pick.err, pick.code || 400);
+  const [docs] = await pool.query("SELECT title, doc_date, LEFT(ocr, 6000) ocr FROM documents WHERE case_id = ? AND ocr IS NOT NULL ORDER BY id DESC LIMIT 4", [c.id]);
+  const [hs] = await pool.query("SELECT DATE_FORMAT(hearing_date, '%d.%m.%Y') d, purpose, status FROM hearings WHERE case_id = ? ORDER BY hearing_date", [c.id]);
+  const record = [`Case number: ${c.case_no}`, `Court: ${c.court}`, `Petitioner/plaintiff: ${c.petitioner}`, `Respondent/defendant: ${c.respondent}`,
+    c.case_type ? `Type: ${c.case_type}` : '', c.stage ? `Stage: ${c.stage}` : '', c.notes ? `Notes: ${String(c.notes).slice(0, 2000)}` : '',
+    hs.length ? `Hearings: ${hs.map((h) => `${h.d} ${h.purpose || ''} (${h.status})`).join('; ')}` : '',
+    ...docs.map((x) => `Document "${x.title}"${x.doc_date ? ` dated ${x.doc_date}` : ''}:
+<<<
+${x.ocr}
+>>>`)].filter(Boolean).join('\n');
+  try {
+    const { text: out, usage } = await complete(pick.cfg, pick.key, VERIFY_SYSTEM, `THE CASE RECORD:
+${record}
+
+THE DRAFT:
+<<<
+${text.slice(0, 60_000)}
+>>>`, 3000);
+    await aiRecord(u, c, pick, 'check', usage);
+    const findings = parseVerify(out);
+    const prev = parse(d.check_json) || {};
+    const ai = { findings, sha, model: pick.cfg.model, provider: pick.name, at: new Date().toISOString(), by: u.name };
+    const check = { ...(prev.sha === sha ? prev : { own: null, sha }), ai };
+    await pool.query('UPDATE drafts SET check_json = ? WHERE id = ?', [JSON.stringify(check), d.id]);
+    await audit(u.id, 'draft.aicheck', `${d.title}: ${pick.name} ${pick.cfg.model}, ${findings.length} point(s)`, c.id);
+    res.json({ ok: true, check });
+  } catch (e) { aiErr(res, e); }
+}));
+// approval: only an advocate of the chamber, only on text that was checked as it stands, with no error left open
+app.post('/api/drafts/:id/approve', auth('senior', 'partner', 'junior'), pro, wrap(async (req, res) => {
+  const u = req.user, b = req.body || {};
+  const { d, c } = await loadDraft(u, req.params.id);
+  if (!d || !canEdit(u, c)) return bad(res, 'notFound', 404);
+  const text = draftText(b), sha = shaText(text);
+  const check = parse(d.check_json);
+  if (!text.trim() || !check || !check.own || d.check_sha !== sha) return bad(res, 'draftCheckFirst');
+  if (check.own.counts.error > 0) return bad(res, 'draftHasErrors');
+  if ((check.own.counts.warn > 0 || (check.ai && check.ai.findings.length)) && !b.accept) return bad(res, 'draftAcceptWarnings');
+  await pool.query("UPDATE drafts SET status = 'approved', approved_by = ?, approved_at = NOW(), approved_sha = ?, approved_text = ? WHERE id = ?", [u.id, sha, text, d.id]);
+  await audit(u.id, 'draft.approve', `${d.title} (fingerprint ${sha.slice(0, 12)}; ${check.own.counts.warn} point(s) accepted${check.ai ? `, second check by ${check.ai.provider}` : ''})`, c.id);
+  res.json({ ok: true, status: 'approved', approved_by_name: u.name, sha });
+}));
+app.post('/api/drafts/:id/unapprove', auth('senior', 'partner', 'junior'), pro, wrap(async (req, res) => {
+  const u = req.user;
+  const { d, c } = await loadDraft(u, req.params.id);
+  if (!d || !canEdit(u, c)) return bad(res, 'notFound', 404);
+  await pool.query("UPDATE drafts SET status = 'checked' WHERE id = ? AND status = 'approved'", [d.id]);
+  await audit(u.id, 'draft.unapprove', d.title, c.id);
+  res.json({ ok: true, status: 'checked' });
 }));
 
 /* ------------------------------------------- certified copy applications (प्रमाणित प्रतिलिपि) --- */
@@ -1942,6 +2030,27 @@ app.delete('/api/ai', auth(...STAFF), wrap(async (req, res) => {
   await audit(req.user.id, 'ai.remove', '');
   res.json(aiOut(null));
 }));
+// which AI a request uses: the person's own key when set, otherwise the Claude included in Pro 3
+async function aiPick(u) {
+  const row = await aiRow(u);
+  if (row && row.key_sealed && row.accepted_at) {
+    const key = openKey(row.key_sealed);
+    if (!key) return { err: 'aiNoKey' };
+    return { cfg: { provider: row.provider, base_url: row.base_url, model: row.model }, key, source: 'own', name: PROVIDERS[row.provider].name };
+  }
+  if (includedOn()) {
+    const used = await aiIncludedUsed(curTenant(), u.id);
+    if (used.month >= INCLUDED.monthTokens) return { err: 'aiMonthUsed', code: 429 };
+    if (used.day >= INCLUDED.dayTokens) return { err: 'aiDayUsed', code: 429 };
+    return { cfg: includedCfg(), key: includedKey(), source: 'included', name: 'Claude (included in Pro 3)' };
+  }
+  return { err: 'aiNotSet' };
+}
+async function aiRecord(u, c, pick, kind, usage) {
+  if (!PLATFORM || !curTenant()) return;
+  await recordAiSpend({ tenant: curTenant(), user_id: u.id, user_name: u.name, case_id: c.id, kind, source: pick.source, model: pick.cfg.model,
+    input: usage.input, output: usage.output, cost: pick.source === 'included' ? costMicro(pick.cfg.model, usage) : 0 }).catch((e) => console.warn('[diary] ai spend:', e.message));
+}
 // a piece of a draft: written from the advocate's instruction, or the selected text rewritten
 const AI_SYSTEM = (lang) => `You help an advocate in Chhattisgarh, India, write court drafts (petitions, applications, replies, affidavits, notices).
 Write in formal ${lang === 'hi' ? 'Hindi (Devanagari), as used in the courts of Chhattisgarh, with the standard legal terms (वादी, प्रतिवादी, आवेदक, अनावेदक, माननीय न्यायालय, यथास्थिति, स्थगन, शपथ-पत्र, अनुतोष)' : 'Indian court English'}.
