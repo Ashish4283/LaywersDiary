@@ -1,0 +1,23 @@
+[Unit]
+Description=The Lawyer's Diary - demo API (law.creative4ai.com)
+After=network.target mariadb.service
+Wants=mariadb.service
+
+[Service]
+Type=simple
+User=lawdiary
+Group=lawdiary
+WorkingDirectory=/var/www/lawyers-diary/app
+EnvironmentFile=/etc/lawyers-diary.env
+ExecStart=/usr/local/bin/node index.js
+Restart=on-failure
+RestartSec=3
+# hardening: the service can write only to its own data folder
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/lawyers-diary
+
+[Install]
+WantedBy=multi-user.target

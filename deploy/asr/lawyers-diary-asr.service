@@ -1,0 +1,22 @@
+[Unit]
+Description=The Lawyer's Diary - private speech recognition for the narrator (Vosk, 127.0.0.1:4110)
+After=network.target
+
+[Service]
+Type=simple
+User=lawdiary
+Group=lawdiary
+WorkingDirectory=/opt/lawyers-diary-asr
+ExecStart=/opt/lawyers-diary-asr/venv/bin/python /opt/lawyers-diary-asr/asr_server.py
+Restart=on-failure
+RestartSec=5
+# keep the rest of the server safe: limited memory and processor, read-only system, no home folders
+MemoryMax=700M
+CPUQuota=85%
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
