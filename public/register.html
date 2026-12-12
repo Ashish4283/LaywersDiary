@@ -26,8 +26,13 @@
     <label>Plan<select name="plan" id="plan"></select><small id="plan-note"></small></label>
 
     <h3>You (head of chamber)</h3>
-    <label>Full name, as on the roll<input name="name" required maxlength="120" autocomplete="name"></label>
-    <div class="two"><label>Enrolment number<input name="enrolment" required maxlength="60" placeholder="e.g. CG/1234/2015"></label>
+    <label>You are<select name="head_type" id="head">
+      <option value="advocate">An advocate enrolled with a State Bar Council</option>
+      <option value="consultant">A legal consultant (not registering as an advocate)</option>
+      <option value="manager">A manager or administrator running the chamber or firm for its owners</option>
+    </select><small id="head-note"></small></label>
+    <label>Full name<input name="name" required maxlength="120" autocomplete="name"></label>
+    <div class="two adv-only"><label>Enrolment number<input name="enrolment" required maxlength="60" placeholder="e.g. CG/1234/2015"></label>
       <label>State Bar Council<input name="bar_council" required maxlength="120" placeholder="e.g. State Bar Council of Chhattisgarh"></label></div>
     <div class="two"><label>Email<input name="email" type="email" required autocomplete="email"></label>
       <label>Mobile number<input name="phone" type="tel" inputmode="numeric" required placeholder="10 digits" autocomplete="tel"></label></div>
@@ -36,7 +41,7 @@
     <h3>Agreements</h3>
     <div class="docs">Please read these documents. They form your contract with us and are recorded with a fingerprint of the exact text when you register.
       <ul id="docs"></ul></div>
-    <label class="check"><input type="checkbox" name="advocate"> <span>I am an advocate enrolled with the State Bar Council named above and entitled to practise, and the details I have given are true.</span></label>
+    <label class="check"><input type="checkbox" name="identity"> <span id="identity-text">I am an advocate enrolled with the State Bar Council named above and entitled to practise, and the details I have given are true.</span></label>
     <label class="check"><input type="checkbox" name="authority"> <span>I am authorised to bind the chamber or firm named above to this contract.</span></label>
     <label class="check"><input type="checkbox" name="terms"> <span>I have read and accept the Terms of Service, the Privilege, Confidentiality and Data Processing Agreement, the Privacy Policy and the Subprocessors list, including the limitation of liability, the indemnity and arbitration.</span></label>
     <label class="check"><input type="checkbox" name="ratings"> <span>I agree to the ratings and reviews system (Terms, section 12): people who have worked with my chamber may rate and review it, and I will not bring a claim against the Provider for honest ratings or reviews.</span></label>

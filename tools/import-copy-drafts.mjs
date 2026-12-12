@@ -1,17 +1,17 @@
 // Copies certified-copy drafts (with the person's own offices, templates and favourite offices)
 // exported from the demo into one person's account in a production chamber.
-//   PLATFORM=on node tools/import-copy-drafts.mjs <chamberId> <email> <export.json>
+//   PLATFORM=on node tools/import-copy-drafts.mjs <chamberId> <email or user id> <export.json>
 // The export holds { requests, offices, templates, favs } as written by the demo export query.
 // Own offices get new ids, so every "own.<old>" key is rewritten to the new one.
 import fs from 'node:fs';
 import { pool, inTenant, closeTenantPool } from '../server/db.js';
 
 const [tenant, email, file] = process.argv.slice(2);
-if (!tenant || !email || !file) { console.error('usage: import-copy-drafts.mjs <chamberId> <email> <export.json>'); process.exit(2); }
+if (!tenant || !email || !file) { console.error('usage: import-copy-drafts.mjs <chamberId> <email or user id> <export.json>'); process.exit(2); }
 const src = JSON.parse(fs.readFileSync(file, 'utf8'));
 
 await inTenant(tenant, async () => {
-  const [[u]] = await pool.query('SELECT id, name FROM users WHERE email = ?', [email]);
+  const [[u]] = await pool.query(/^\d+$/.test(email) ? 'SELECT id, name FROM users WHERE id = ?' : 'SELECT id, name FROM users WHERE email = ?', [email]);
   if (!u) throw new Error(`no user ${email} in chamber ${tenant}`);
   const conn = await pool.getConnection();
   try {

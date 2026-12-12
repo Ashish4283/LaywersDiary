@@ -82,7 +82,12 @@ const TABLES = [
     id INT AUTO_INCREMENT PRIMARY KEY, account_id INT DEFAULT NULL, action VARCHAR(40) NOT NULL, detail VARCHAR(300) DEFAULT NULL,
     ip VARCHAR(64) DEFAULT NULL, at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
   ) ${T}`,
+  // who heads the chamber: an advocate, a legal consultant, or a manager acting for the chamber or firm
+  "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS head_type VARCHAR(12) NOT NULL DEFAULT 'advocate'",
 ];
+// the head of chamber need not be an advocate; only an advocate gives an enrolment number and Bar Council
+export const HEAD_TYPES = ['advocate', 'consultant', 'manager'];
+const HEAD_TITLE = { advocate: 'Head of chamber', consultant: 'Head of chamber (legal consultant)', manager: 'Chamber manager' };
 
 export async function ensurePlatform() {
   for (const sql of TABLES) await ppool.query(sql);
@@ -152,7 +157,7 @@ export function mountPlatform(app, d) {
     next();
   });
   const pubAcct = (a) => ({ id: a.id, email: a.email, name: a.name, phone: a.phone, chamber: a.chamber, city: a.city, state: a.state,
-    enrolment: a.enrolment, bar_council: a.bar_council, plan: a.plan, status: a.status, paid_until: a.paid_until, is_admin: Boolean(a.is_admin), active: Boolean(a.tenant_id) });
+    enrolment: a.enrolment, bar_council: a.bar_council, head_type: a.head_type, plan: a.plan, status: a.status, paid_until: a.paid_until, is_admin: Boolean(a.is_admin), active: Boolean(a.tenant_id) });
   const price = (s, plan) => Number(s[`price_${plan}`] || 0);
 
   // the public page: plans, prices, how to pay, the documents to accept
@@ -164,27 +169,29 @@ export function mountPlatform(app, d) {
 
   // registration: an advocate (or firm) with a chamber; nothing is usable until the first month is paid
   app.post('/api/platform/register', csrf, wrap(async (req, res) => {
-    if (limited(`reg:${req.ip}`, 8, 60 * 60_000)) return bad(res, 'tooMany', 429);
+    if (limited(`reg:${req.ip}`, Number(process.env.REG_LIMIT) || 8, 60 * 60_000)) return bad(res, 'tooMany', 429);
     const b = req.body || {};
     const email = str(b.email, 190).toLowerCase(), name = str(b.name, 120), chamber = str(b.chamber, 160), password = String(b.password || '');
     const phone = String(b.phone || '').replace(/\D/g, '').slice(-10);
-    if (name.length < 2 || !goodEmail(email) || !chamber || !str(b.enrolment, 60) || !str(b.bar_council, 120)) return bad(res, 'missingFields');
+    const head = HEAD_TYPES.includes(b.head_type) ? b.head_type : 'advocate', adv = head === 'advocate';
+    if (name.length < 2 || !goodEmail(email) || !chamber || (adv && (!str(b.enrolment, 60) || !str(b.bar_council, 120)))) return bad(res, 'missingFields');
     if (password.length < 10 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) return bad(res, 'weakPassword10');
     if (phone.length !== 10) return bad(res, 'badPhone');
     if (!PLANS_SOLD.includes(b.plan)) return bad(res, 'missingFields');
     // every declaration ticked, and the exact texts shown are the texts served now
     const decl = b.declarations || {};
-    if (!['advocate', 'authority', 'terms', 'ratings', 'fiduciary', 'noguarantee'].every((k) => decl[k] === true)) return bad(res, 'legalConfirm');
+    // "identity": the advocate's enrolment declaration, or the non-advocate's declaration that they will not hold anyone out as one
+    if (!['identity', 'authority', 'terms', 'ratings', 'fiduciary', 'noguarantee'].every((k) => decl[k] === true)) return bad(res, 'legalConfirm');
     const docs = REG_DOCS.map(docInfo);
     if (docs.some((x) => (b.seen || {})[x.id] !== x.sha256)) return bad(res, 'legalChanged', 409);
     const [[dup]] = await ppool.query('SELECT (SELECT COUNT(*) FROM accounts WHERE email = ?) + (SELECT COUNT(*) FROM logins WHERE email = ?) n', [email, email]);
     if (Number(dup.n)) return bad(res, 'taken', 409);
-    const [r] = await ppool.query(`INSERT INTO accounts (email, name, phone, password_hash, chamber, city, state, enrolment, bar_council, plan)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [email, name, phone, hashPassword(password), chamber, str(b.city, 80) || null, str(b.state, 80) || null,
-      str(b.enrolment, 60), str(b.bar_council, 120), b.plan]);
+    const [r] = await ppool.query(`INSERT INTO accounts (email, name, phone, password_hash, chamber, city, state, enrolment, bar_council, plan, head_type)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [email, name, phone, hashPassword(password), chamber, str(b.city, 80) || null, str(b.state, 80) || null,
+      adv ? str(b.enrolment, 60) : null, adv ? str(b.bar_council, 120) : null, b.plan, head]);
     for (const x of docs) {
       await ppool.query('INSERT INTO acceptances (account_id, email, name, doc, version, sha256, declarations, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [r.insertId, email, name, x.id, x.version, x.sha256, JSON.stringify(decl), String(req.ip || '').slice(0, 64), String(req.get('user-agent') || '').slice(0, 300)]);
+        [r.insertId, email, name, x.id, x.version, x.sha256, JSON.stringify({ ...decl, head_type: head }), String(req.ip || '').slice(0, 64), String(req.get('user-agent') || '').slice(0, 300)]);
     }
     await plog(r.insertId, 'register', `${chamber} (${b.plan})`, req.ip);
     setAcct(res, r.insertId);
@@ -287,7 +294,7 @@ export function mountPlatform(app, d) {
 
   /* ---------------------------------------------------------- administration --- */
   app.get('/api/platform/admin', acctAuth(true), wrap(async (req, res) => {
-    const [accounts] = await ppool.query(`SELECT id, email, name, phone, chamber, city, state, enrolment, bar_council, plan, status, tenant_id, paid_until, created_at, activated_at
+    const [accounts] = await ppool.query(`SELECT id, email, name, phone, chamber, city, state, enrolment, bar_council, head_type, plan, status, tenant_id, paid_until, created_at, activated_at
       FROM accounts WHERE is_admin = 0 ORDER BY status = 'deleted', created_at DESC LIMIT 1000`);
     const [payments] = await ppool.query(`SELECT p.*, a.chamber, a.email FROM payments p JOIN accounts a ON a.id = p.account_id ORDER BY p.status = 'submitted' DESC, p.id DESC LIMIT 1000`);
     res.json({ accounts, payments, settings: await psettings() });
@@ -344,8 +351,8 @@ export function mountPlatform(app, d) {
     await inTenant(id, async () => {
       await ensureSchema();
       const { pool } = tenantCtx.getStore();
-      await pool.query(`INSERT INTO users (role, name, title, email, phone, password_hash, color, lang, profile) VALUES ('senior', ?, 'Head of chamber', ?, ?, ?, '#14254a', 'en', ?)`,
-        [a.name, a.email, a.phone, a.password_hash, JSON.stringify({ enrolment: a.enrolment })]);
+      await pool.query(`INSERT INTO users (role, name, title, email, phone, password_hash, color, lang, profile) VALUES ('senior', ?, ?, ?, ?, ?, '#14254a', 'en', ?)`,
+        [a.name, HEAD_TITLE[a.head_type] || HEAD_TITLE.advocate, a.email, a.phone, a.password_hash, JSON.stringify({ enrolment: a.enrolment, head_type: a.head_type || 'advocate' })]);
       await setSetting('chamber_name', a.chamber);
       if (a.city) await setSetting('city', a.city);
       if (a.state) await setSetting('state', a.state);

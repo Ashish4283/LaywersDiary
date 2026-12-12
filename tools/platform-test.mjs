@@ -24,7 +24,7 @@ const n = Date.now().toString().slice(-6);
 const info = (await session()('GET', '/api/platform/info')).data;
 ok(info.plans.length === 3 && info.docs.length === 4, 'public info: 3 plans, 4 documents to accept');
 const seen = Object.fromEntries(info.docs.map((d) => [d.id, d.sha256]));
-const decl = { advocate: true, authority: true, terms: true, ratings: true, fiduciary: true, noguarantee: true };
+const decl = { identity: true, authority: true, terms: true, ratings: true, fiduciary: true, noguarantee: true };
 const reg = (s, who, extra = {}) => s('POST', '/api/platform/register', { chamber: `${who} Chambers ${n}`, city: 'Raipur', state: 'Chhattisgarh', plan: 'pro2', name: `Adv. ${who}`,
   enrolment: `CG/${n}/2015`, bar_council: 'State Bar Council of Chhattisgarh', email: `${who.toLowerCase()}${n}@example.com`, phone: `9${n}111`.slice(0, 10), password: 'Strong-pass-123', declarations: decl, seen, ...extra });
 
@@ -33,6 +33,9 @@ ok((await reg(anon, 'X', { declarations: { ...decl, ratings: false } })).data.er
 ok((await reg(anon, 'X', { seen: { ...seen, terms: 'x' } })).data.error === 'legalChanged', 'registration refused if the terms shown are not the current text');
 ok((await reg(anon, 'X', { password: 'short' })).data.error === 'weakPassword10', 'weak password refused');
 ok((await reg(A, 'Alpha')).status === 200, 'Alpha registers');
+ok((await reg(anon, 'X', { head_type: 'advocate', enrolment: '' })).data.error === 'missingFields', 'an advocate must give an enrolment number');
+const cons = await reg(session(), 'Consult', { head_type: 'consultant', enrolment: '', bar_council: '' });
+ok(cons.status === 200, 'a legal consultant registers without an enrolment number');
 ok((await reg(B, 'Beta', { phone: `8${n}222`.slice(0, 10) })).status === 200, 'Beta registers');
 ok((await reg(anon, 'Alpha')).data.error === 'taken', 'same email cannot register twice');
 let me = (await A('GET', '/api/platform/me')).data;
