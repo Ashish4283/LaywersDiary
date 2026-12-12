@@ -225,49 +225,76 @@ export function mountDirectory(app, d) {
   /* ---------------- the Find-a-lawyer assistant (Qwen) ----------------
    * Talks with a visitor, works out the practice area and place, then shows the lawyers whose profiles match (in search
    * order, never "the best"), and helps write the enquiry. It gives general orientation only, never legal advice. */
-  const QBASE = (process.env.QWEN_BASE || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1').replace(/\/$/, '');
-  const QMODEL = process.env.QWEN_MODEL || 'qwen-plus';
+  // Default: the Qwen already running on this server under Ollama (shared with the Creative4AI chatbot). No key, no cost.
+  // QWEN_BASE / QWEN_MODEL (and the QWEN_API_KEY secret) point it at a hosted Qwen instead.
+  const QBASE = (process.env.QWEN_BASE || 'http://127.0.0.1:11434/v1').replace(/\/$/, '');
+  const QMODEL = process.env.QWEN_MODEL || 'qwen2.5:0.5b';
+  const QLOCAL = /127\.0\.0\.1|localhost/.test(QBASE);
+  const KEEP_ALIVE = process.env.QWEN_KEEP_ALIVE || '90s'; // unload soon after: the server's memory is shared
+  const assistantOn = () => QLOCAL || Boolean(secret('QWEN_API_KEY'));
   const COUNTRY = { india: 'India', us: 'the United States', uk: 'the United Kingdom' }[REGION.id] || 'India';
-  const GUIDE = `You are the LawSap Guide on the "Find a lawyer" page of LawSap in ${COUNTRY}. You help members of the public find a lawyer who practises in the right area.
-How to help:
-- Understand the problem in plain words. Ask at most two short questions, one at a time, only if needed: what kind of matter it is, and the city or state.
-- Explain in one or two sentences what kind of lawyer handles this (for example "a family lawyer" or "a lawyer for consumer complaints") and what papers to keep ready. This is general orientation only: never tell the person what the law says about their facts, their chances, or what to do legally; say a lawyer will advise on that.
-- As soon as you know the kind of matter (and the place if given), end your reply with one line exactly like: SEARCH: <2-5 words naming the practice area and need> | <city or state, or blank>
-- If the person wants to contact a lawyer, offer a short neutral enquiry text they can send, on its own line starting with: ENQUIRY: <two or three sentences, no confidential details>
-Rules:
-- Never call any lawyer the best, top, leading or recommended, never compare lawyers, and never promise results.${REGION.id === 'india' ? ' (Bar Council of India rules forbid soliciting for advocates.) Say "lawyers who match" instead.' : ' Say "lawyers who match".'}
-- Lawyers shown come from LawSap's search, in order of how well their profile matches; you do not choose or rank them.
-- If someone is in danger or there is an emergency, tell them to call the police or emergency number first${REGION.id === 'india' ? ' (112 in India; women helpline 181; free legal aid: NALSA helpline 15100)' : REGION.id === 'uk' ? ' (999)' : ' (911)'}.
-- Mention free legal aid if the person says they cannot afford a lawyer.
-- Reply in the person's language (English or Hindi or other), short and kind: under 120 words before the SEARCH line.`;
-  app.get('/api/public/assistant', (req, res) => res.json({ on: Boolean(secret('QWEN_API_KEY')) }));
+  const EMERG = REGION.id === 'india' ? 'call 112 (women helpline 181); free legal aid: NALSA helpline 15100' : REGION.id === 'uk' ? 'call 999' : 'call 911';
+  // a small model: short, plain instructions; the matching itself is done in code
+  const GUIDE = `You are LawSap Guide, a friendly helper on a "find a lawyer" website in ${COUNTRY}.
+Reply in 2 or 3 short sentences, in the same language as the person.
+Say what kind of lawyer usually handles their problem and which papers to keep ready.
+Do not give legal advice. Do not mention phone numbers. Do not say any lawyer is best, top or recommended.`;
+  const DANGER = /\b(danger|threat|beat|beating|hit me|attack|kill|suicide|abuse|violence|unsafe|kidnap|rape)\b/i;
+  const BAD = /\b(best|top[- ]rated|number one|no\.? ?1|leading|recommend(ed)?|guarantee[sd]?|will win)\b/i;
+  const LABEL = [[/divorce|marriage|custody|maintenance|alimony|family|matrimonial|domestic/i, 'a family lawyer'], [/cheque|bounce/i, 'a lawyer who handles cheque bounce cases'],
+    [/bail|fir|police|arrest|theft|assault|criminal|cheat|fraud/i, 'a criminal lawyer'], [/landlord|tenant|rent|evict|deposit/i, 'a property and tenancy lawyer'],
+    [/property|land|plot|house|flat|partition|title|registry/i, 'a property lawyer'], [/builder|rera/i, 'a real estate (RERA) lawyer'], [/consumer|refund|defect|product|insurance/i, 'a consumer lawyer'],
+    [/job|salary|fired|dismiss|employ|labou?r|gratuity|harass/i, 'an employment lawyer'], [/company|startup|business|contract|partner|shares/i, 'a business lawyer'],
+    [/trademark|copyright|patent|brand/i, 'an intellectual property lawyer'], [/tax|gst/i, 'a tax lawyer'], [/will|inherit|succession|probate|estate/i, 'a wills and succession lawyer'],
+    [/visa|immigration|green card/i, 'an immigration lawyer'], [/accident|injury/i, 'an accident claims lawyer'], [/online|cyber|hack|scam/i, 'a cyber crime lawyer']];
+  async function knownPlaces() {
+    const [rows] = await ppool.query(`SELECT DISTINCT p.city, p.state FROM profiles p JOIN accounts a ON a.tenant_id = p.tenant_id WHERE ${LIVE}`);
+    return [...new Set(rows.flatMap((r) => [r.city, r.state]).filter(Boolean))];
+  }
+  async function qwen(msgs) {
+    const key = secret('QWEN_API_KEY') || 'ollama';
+    const sys = [{ role: 'system', content: GUIDE }, ...msgs];
+    if (QLOCAL) { // Ollama's own endpoint honours keep_alive (its /v1 endpoint ignores it)
+      const r = await fetch(`${QBASE.replace(/\/v1$/, '')}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: QMODEL, messages: sys, stream: false, keep_alive: KEEP_ALIVE, options: { temperature: 0.3, num_predict: 200 } }), signal: AbortSignal.timeout(45_000) });
+      if (!r.ok) throw new Error(`ollama ${r.status}`);
+      return String((await r.json()).message?.content || '').trim();
+    }
+    const r = await fetch(`${QBASE}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: QMODEL, messages: sys, temperature: 0.3, max_tokens: 300 }), signal: AbortSignal.timeout(30_000) });
+    if (!r.ok) throw new Error(`qwen ${r.status}`);
+    return String((await r.json()).choices?.[0]?.message?.content || '').trim();
+  }
+  app.get('/api/public/assistant', (req, res) => res.json({ on: assistantOn() }));
   app.post('/api/public/assistant', wrap(async (req, res) => {
-    const key = secret('QWEN_API_KEY');
-    if (!key) return bad(res, 'assistantOff', 503);
-    if (limited(`asst:${req.ip}`, 40, 60 * 60_000) || limited('asst:all', 2000, 24 * 60 * 60_000)) return bad(res, 'tooMany', 429);
-    const msgs = (Array.isArray(req.body?.messages) ? req.body.messages : []).slice(-12)
-      .filter((m) => m && (m.role === 'user' || m.role === 'assistant')).map((m) => ({ role: m.role, content: s(m.content, 2000) })).filter((m) => m.content);
+    if (!assistantOn()) return bad(res, 'assistantOff', 503);
+    if (limited(`asst:${req.ip}`, 40, 60 * 60_000) || limited('asst:all', 3000, 24 * 60 * 60_000)) return bad(res, 'tooMany', 429);
+    const msgs = (Array.isArray(req.body?.messages) ? req.body.messages : []).slice(-8)
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant')).map((m) => ({ role: m.role, content: s(m.content, 1500) })).filter((m) => m.content);
     if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return bad(res, 'missingFields');
-    let text;
-    try {
-      const r = await fetch(`${QBASE}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: QMODEL, messages: [{ role: 'system', content: GUIDE }, ...msgs], temperature: 0.3, max_tokens: 500 }), signal: AbortSignal.timeout(30_000) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { console.error('[assistant]', r.status, JSON.stringify(j).slice(0, 300)); return bad(res, 'assistantDown', 502); }
-      text = String(j.choices?.[0]?.message?.content || '').trim();
-    } catch (e) { console.error('[assistant]', e.message); return bad(res, 'assistantDown', 502); }
-    let search = null, enquiry = null;
-    const sm = text.match(/^\s*SEARCH:\s*(.+)$/im);
-    if (sm) { const [q, city] = sm[1].split('|').map((x) => x.trim()); search = { q: s(q, 100), city: s(city, 60) }; }
-    const em = text.match(/^\s*ENQUIRY:\s*([\s\S]+?)(?:\n\s*SEARCH:|$)/im);
-    if (em) enquiry = s(em[1], 1500);
-    const reply = text.replace(/^\s*(SEARCH|ENQUIRY):.*$/gim, '').replace(/\n{3,}/g, '\n\n').trim();
-    let lawyers = [];
-    if (search && search.q) {
-      let r = await find({ q: search.q, city: search.city });
-      if (!r.total && search.city) r = await find({ q: search.q });
+    const said = msgs.filter((m) => m.role === 'user').map((m) => m.content).join(' ');
+    // what kind of matter, and where: worked out here, not by the model
+    const kind = (LABEL.find(([re]) => re.test(said)) || [])[1] || null;
+    const places = await knownPlaces();
+    const low = said.toLowerCase();
+    const city = places.filter((pl) => new RegExp(`\\b${pl.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(low)).sort((x, y) => y.length - x.length)[0] || '';
+    let lawyers = [], search = null;
+    if (kind) {
+      search = { q: said.slice(0, 100), city };
+      let r = await find({ q: said.slice(0, 300), city });
+      if (!r.total && city) r = await find({ q: said.slice(0, 300) });
       lawyers = r.lawyers.slice(0, 4);
     }
+    let reply = '';
+    try { reply = (await qwen(msgs)).replace(/\*\*/g, '').slice(0, 700); } catch (e) { console.error('[assistant]', e.message); }
+    if (!reply || BAD.test(reply)) {
+      reply = kind ? `This is usually handled by ${kind}. Keep any papers you have ready (notices, agreements, receipts, orders) to show them.` : 'Tell me a little more: what happened, and in which city?';
+    }
+    reply = reply.replace(/[^.!?\n]*\b(112|181|15100|999|911|helpline)\b[^.!?\n]*[.!?]?/gi, '').trim() || reply;
+    if (DANGER.test(said)) reply = `If you are in danger right now, ${EMERG}.\n\n${reply}`;
+    if (kind && !city) reply += places.length ? '\n\nWhich city are you in?' : '';
+    if (kind && !lawyers.length) reply += '\n\nNo lawyer on LawSap matches this yet. Try the search above with fewer words.';
+    const enquiry = kind ? `Hello, I am looking for help with this: ${said.slice(0, 400)}${city ? ` I am in ${city}.` : ''} Please let me know if you can take this up and how to proceed.` : null;
     res.json({ reply, search, enquiry, lawyers });
   }));
 
