@@ -26,6 +26,7 @@ const DIR = new URL('./data/acts/', import.meta.url);
 if (fs.existsSync(DIR)) {
   for (const f of fs.readdirSync(DIR).filter((x) => x.endsWith('.json'))) {
     const d = JSON.parse(fs.readFileSync(new URL(f, DIR), 'utf8'));
+    if ((d.region || 'india') !== (process.env.REGION || 'india')) continue; // each portal loads its own country's Acts
     ACTS.set(d.id, d);
   }
 }
