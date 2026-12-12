@@ -229,6 +229,44 @@ if (process.env.CONNECTOR_TEST) {
   ok(after.status === 401, 'after disconnecting, the app\'s token no longer works');
 }
 
+// Stripe: card checkout, then Stripe's signed webhook activates the chamber at once (server runs with STRIPE_API_BASE at a fake)
+if (process.env.STRIPE_TEST) {
+  const http = await import('node:http'), crypto = await import('node:crypto');
+  const seen = [];
+  const fake = http.createServer((req, res) => { let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => {
+    seen.push({ path: req.url, auth: req.headers.authorization, body: new URLSearchParams(b) });
+    res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ id: `cs_test_${n}_${seen.length}`, url: `https://checkout.stripe.com/c/pay/cs_test_${n}_${seen.length}` }));
+  }); }).listen(4197, '127.0.0.1');
+  const G = session();
+  ok((await reg(G, 'Gamma', { phone: `7${n}333`.slice(0, 10) })).status === 200, 'Gamma registers');
+  const gm = (await G('GET', '/api/platform/me')).data;
+  ok(gm.pay.card === true, 'card payment is offered');
+  const co = await G('POST', '/api/platform/stripe/checkout', { plan: 'pro3', months: 3 });
+  const sent = seen[0] && seen[0].body;
+  ok(co.status === 200 && co.data.url.startsWith('https://checkout.stripe.com/') && seen[0].auth === 'Bearer sk_test_x' && sent.get('line_items[0][price_data][unit_amount]') === String(249900 * 3) && sent.get('line_items[0][price_data][currency]') === 'inr',
+    `Stripe checkout for Pro 3 x 3 = ₹7,497 (${co.status} ${JSON.stringify(co.data).slice(0, 160)})`);
+  const pid = sent.get('client_reference_id');
+  const hook = (ev, secret = 'whsec_test') => { const raw = JSON.stringify(ev), t = Math.floor(Date.now() / 1000);
+    const sig = crypto.createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex');
+    return fetch(`${BASE}/api/platform/stripe/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Stripe-Signature': `t=${t},v1=${sig}` }, body: raw }); };
+  const paid = { type: 'checkout.session.completed', data: { object: { id: `cs_test_${n}_1`, client_reference_id: pid, payment_status: 'paid', amount_total: 249900 * 3, payment_intent: 'pi_1' } } };
+  ok((await hook(paid, 'whsec_wrong')).status === 400, 'a webhook with a wrong signature is refused');
+  ok((await G('GET', '/api/platform/me')).data.account.status === 'pending', 'nothing happens without a true signature');
+  ok((await hook(paid)).status === 200, 'Stripe\'s signed webhook is accepted');
+  const g2 = (await G('GET', '/api/platform/me')).data;
+  ok(g2.account.status === 'active' && g2.account.plan === 'pro3' && g2.payments[0].status === 'verified' && g2.payments[0].method === 'card', 'Gamma is active on Pro 3 the moment Stripe confirms');
+  const until = g2.account.paid_until;
+  await hook(paid);
+  ok((await G('GET', '/api/platform/me')).data.account.paid_until === until, 'the same webhook twice does not add months twice');
+  const gl = session();
+  ok((await gl('POST', '/api/auth/login', { email: `gamma${n}@example.com`, password: 'Strong-pass-123' })).status === 200 && (await gl('GET', '/api/me')).data.plan === 'pro3', 'Gamma signs in to its new chamber on Pro 3');
+  const co2 = await G('POST', '/api/platform/stripe/checkout', { plan: 'pro3', months: 1 });
+  const pid2 = seen[1].body.get('client_reference_id');
+  await hook({ type: 'checkout.session.completed', data: { object: { id: `cs_test_${n}_2`, client_reference_id: pid2, payment_status: 'paid', amount_total: 100, payment_intent: 'pi_2' } } });
+  ok(co2.status === 200 && (await G('GET', '/api/platform/me')).data.account.paid_until === until, 'a webhook with the wrong amount does not extend the subscription (left for the admin)');
+  fake.close();
+}
+
 // export
 const z = await A('GET', '/api/platform/export', undefined, true);
 ok(z.status === 200 && z.type === 'application/zip' && z.buf.includes(Buffer.from('data/cases.json')) && z.buf.includes(Buffer.from('Secret Client A')) && z.buf.includes(Buffer.from('private alpha document')), `export zip has the data and the file (${z.buf.length} bytes)`);

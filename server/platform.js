@@ -16,6 +16,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import mysql from 'mysql2/promise';
 import QRCode from 'qrcode';
+import express from 'express';
 import { tenantCtx, tenantPool, tenantDb, closeTenantPool, inTenant, ensureSchema, ALL_TABLES, setSetting } from './db.js';
 import { docInfo } from './legal.js';
 import { writeZip } from './spot.js';
@@ -291,9 +292,9 @@ export function mountPlatform(app, d) {
 
   app.get('/api/platform/me', acctAuth(), wrap(async (req, res) => {
     const a = req.acct, s = await psettings();
-    const [pays] = await ppool.query('SELECT id, plan, months, amount, method, reference, status, note, period_from, period_to, created_at FROM payments WHERE account_id = ? ORDER BY id DESC', [a.id]);
+    const [pays] = await ppool.query('SELECT id, plan, months, amount, method, reference, status, note, period_from, period_to, created_at FROM payments WHERE account_id = ? AND status NOT IN (\'checkout\', \'failed\') ORDER BY id DESC', [a.id]);
     res.json({ account: pubAcct(a), subscription: a.tenant_id ? await subscription(a.tenant_id) : null, payments: pays,
-      pay: { upi_vpa: s.upi_vpa, upi_name: s.upi_name, bank_details: s.bank_details, amount: price(s, a.plan), plans: PLANS_SOLD.map((p) => ({ id: p, price: price(s, p) })), gst_note: s.gst_note },
+      pay: { card: stripeOn(), currency: REGION_DEFAULTS[REGION.id].currency, upi_vpa: REGION.id === 'india' ? s.upi_vpa : '', upi_name: s.upi_name, bank_details: s.bank_details, amount: price(s, a.plan), plans: PLANS_SOLD.map((p) => ({ id: p, price: price(s, p) })), gst_note: s.gst_note },
       support_email: s.support_email });
   }));
 
@@ -415,6 +416,12 @@ export function mountPlatform(app, d) {
       await plog(req.acct.id, 'admin.reject', `payment ${p.id}`, req.ip);
       return res.json({ ok: true });
     }
+    const r = await activate(p, a, req.acct.id);
+    await plog(req.acct.id, 'admin.verify', `payment ${p.id}: ${a.chamber} until ${r.to}`, req.ip);
+    res.json({ ok: true, paid_until: r.to, tenant_id: r.tenantId });
+  }));
+  // a payment that has arrived: the chamber is created (first payment) or extended, at once
+  async function activate(p, a, decidedBy) {
     const today = todayIST();
     const from = a.paid_until && a.paid_until >= today ? addDays(a.paid_until, 1) : today;
     const to = (() => { const x = new Date(`${from}T00:00:00Z`); x.setUTCMonth(x.getUTCMonth() + p.months); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); })();
@@ -422,11 +429,92 @@ export function mountPlatform(app, d) {
     if (!tenantId) tenantId = await provision(a, p.plan);
     else await inTenant(tenantId, () => setSetting('plan', p.plan));
     await ppool.query("UPDATE accounts SET status = 'active', plan = ?, paid_until = ?, tenant_id = ?, activated_at = COALESCE(activated_at, NOW()) WHERE id = ?", [p.plan, to, tenantId, a.id]);
-    await ppool.query("UPDATE payments SET status = 'verified', period_from = ?, period_to = ?, decided_at = NOW(), decided_by = ? WHERE id = ?", [from, to, req.acct.id, p.id]);
-    await plog(req.acct.id, 'admin.verify', `payment ${p.id}: ${a.chamber} until ${to}`, req.ip);
+    await ppool.query("UPDATE payments SET status = 'verified', period_from = ?, period_to = ?, decided_at = NOW(), decided_by = ? WHERE id = ?", [from, to, decidedBy, p.id]);
     await syncMailAliases(UPLOAD_BASE).catch((e) => console.warn('[diary] mail aliases:', e.message));
-    res.json({ ok: true, paid_until: to, tenant_id: tenantId });
+    return { to, tenantId };
+  }
+
+  /* ------------------------------------------------------------ Stripe (cards) --- */
+  // Stripe's own checkout page takes the card; Stripe then tells us (signed webhook) and the chamber is active at once.
+  // Keys only in the portal's env file: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET. Without them, card payment is not offered.
+  const stripeOn = () => Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET && process.env.APP_URL);
+  const STRIPE_API = process.env.STRIPE_API_BASE || 'https://api.stripe.com';
+  async function stripe(path, form) {
+    const body = new URLSearchParams();
+    const add = (k, v) => { if (v && typeof v === 'object') for (const [kk, vv] of Object.entries(v)) add(`${k}[${kk}]`, vv); else if (v !== undefined && v !== null) body.append(k, String(v)); };
+    for (const [k, v] of Object.entries(form)) add(k, v);
+    const r = await fetch(`${STRIPE_API}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(20_000) });
+    const j = await r.json();
+    if (!r.ok) { const e = new Error(j.error?.message || `Stripe ${r.status}`); e.status = r.status; throw e; }
+    return j;
+  }
+  app.post('/api/platform/stripe/checkout', acctAuth(), wrap(async (req, res) => {
+    if (!stripeOn()) return bad(res, 'cardsOff', 404);
+    const a = req.acct, b = req.body || {}, s = await psettings();
+    if (limited(`stripe:${a.id}`, 20, 60 * 60_000)) return bad(res, 'tooMany', 429);
+    const plan = PLANS_SOLD.includes(b.plan) ? b.plan : a.plan;
+    const months = [1, 3, 6, 12].includes(Number(b.months)) ? Number(b.months) : 1;
+    const amount = price(s, plan) * months * 100;
+    const [ins] = await ppool.query("INSERT INTO payments (account_id, plan, months, amount, method, reference, status, payer_name, payer_email) VALUES (?, ?, ?, ?, 'card', ?, 'checkout', ?, ?)",
+      [a.id, plan, months, amount, `pending-${crypto.randomBytes(8).toString('hex')}`, a.name, a.email]);
+    const base = String(process.env.APP_URL).replace(/\/+$/, '');
+    let ses;
+    try {
+      ses = await stripe('/v1/checkout/sessions', {
+        mode: 'payment', client_reference_id: ins.insertId, customer_email: a.email, success_url: `${base}/account?paid=1`, cancel_url: `${base}/account`,
+        'line_items[0][quantity]': 1,
+        'line_items[0][price_data][currency]': REGION_DEFAULTS[REGION.id].currency.toLowerCase(),
+        'line_items[0][price_data][unit_amount]': amount,
+        'line_items[0][price_data][product_data][name]': `LawSap ${plan === 'pro' ? 'Pro' : plan === 'pro2' ? 'Pro 2' : 'Pro 3'}, ${months} month${months > 1 ? 's' : ''}`,
+        'line_items[0][price_data][product_data][description]': `${a.chamber}. ${s.gst_note || ''}`.slice(0, 300),
+        metadata: { payment_id: ins.insertId, account_id: a.id, plan, months, portal: REGION.id },
+        payment_intent_data: { metadata: { payment_id: ins.insertId, account_id: a.id } },
+      });
+    } catch (e) {
+      await ppool.query("UPDATE payments SET status = 'failed', note = ? WHERE id = ?", [String(e.message).slice(0, 300), ins.insertId]);
+      return bad(res, 'cardFailed', 502, e.message);
+    }
+    await ppool.query('UPDATE payments SET reference = ? WHERE id = ?', [ses.id, ins.insertId]);
+    await plog(a.id, 'stripe.checkout', `${plan} x${months} ${ses.id}`, req.ip);
+    res.json({ url: ses.url });
   }));
+  // Stripe's webhook: the raw body is needed to check the signature (index.js leaves this path unparsed)
+  app.post('/api/platform/stripe/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
+    if (!stripeOn()) return res.status(404).end();
+    const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+    const sig = Object.fromEntries(String(req.get('stripe-signature') || '').split(',').map((x) => x.split('=')).filter((x) => x.length === 2).map(([k, v]) => [k, v]));
+    const v1s = String(req.get('stripe-signature') || '').split(',').filter((x) => x.startsWith('v1=')).map((x) => x.slice(3));
+    const t = Number(sig.t);
+    const want = crypto.createHmac('sha256', process.env.STRIPE_WEBHOOK_SECRET).update(`${t}.${raw}`).digest('hex');
+    const good = t && Math.abs(Date.now() / 1000 - t) < 300 && v1s.some((v) => v.length === want.length && crypto.timingSafeEqual(Buffer.from(v), Buffer.from(want)));
+    if (!good) return res.status(400).send('bad signature');
+    let ev;
+    try { ev = JSON.parse(raw); } catch { return res.status(400).end(); }
+    try {
+      if (['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(ev.type)) {
+        const ses = ev.data.object;
+        if (ses.payment_status === 'paid') {
+          const [[p]] = await ppool.query("SELECT * FROM payments WHERE id = ? AND reference = ? AND method = 'card'", [Number(ses.client_reference_id), ses.id]);
+          if (p && p.status === 'checkout' && Number(ses.amount_total) === Number(p.amount)) {
+            const [lock] = await ppool.query("UPDATE payments SET status = 'submitted' WHERE id = ? AND status = 'checkout'", [p.id]);   // only once
+            if (lock.affectedRows) {
+              const [[a]] = await ppool.query("SELECT * FROM accounts WHERE id = ? AND status <> 'deleted'", [p.account_id]);
+              if (a) {
+                const r = await activate(p, a, null);
+                await ppool.query('UPDATE payments SET note = ? WHERE id = ?', [`Stripe ${ses.payment_intent || ''}`.slice(0, 300), p.id]);
+                await plog(a.id, 'stripe.paid', `payment ${p.id}: ${a.chamber} until ${r.to}`, null);
+              }
+            }
+          } else if (p && p.status === 'checkout') {
+            await ppool.query("UPDATE payments SET status = 'submitted', note = 'Card amount differs: check in Stripe' WHERE id = ?", [p.id]);
+          }
+        }
+      } else if (ev.type === 'checkout.session.expired' || ev.type === 'checkout.session.async_payment_failed') {
+        await ppool.query("UPDATE payments SET status = 'failed' WHERE reference = ? AND status = 'checkout'", [ev.data.object.id]);
+      }
+      res.json({ received: true });
+    } catch (e) { console.error('[diary] stripe webhook:', e); res.status(500).end(); }
+  });
   // an administrator may suspend an account (Terms s.15) and restore it
   app.post('/api/platform/admin/accounts/:id(\\d+)', acctAuth(true), wrap(async (req, res) => {
     const st = req.body?.status;

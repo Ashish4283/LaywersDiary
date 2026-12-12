@@ -68,15 +68,34 @@
     const a = r.account, el = $('#pay'), P = r.pay;
     if (open) { el.innerHTML = `<h3>Payment being checked</h3><p>We have your payment reference <b>${esc(open.reference)}</b> for ${paise(open.amount)}. We will activate ${a.active ? 'the renewal' : 'your chamber'} as soon as it is confirmed — usually within one working day.</p>`; return; }
     const first = a.status === 'pending';
+    if (/[?&]paid=1/.test(location.search) && !r.payments.some((p) => p.method === 'card' && p.status === 'verified' && Date.now() - Date.parse(p.created_at) < 3600_000)) {
+      el.innerHTML = '<h3>Payment received</h3><p>Thank you. Your card payment is being confirmed by Stripe; this page will refresh in a few seconds.</p>';
+      setTimeout(load, 4000);
+      return;
+    }
+    const cardOnly = P.card && !P.upi_vpa && !P.bank_details;
     el.innerHTML = `<h3>${first ? 'Pay the first month' : 'Renew'}</h3>
+      ${P.card ? `<form class="form" id="cf"><div class="two"><label>Plan<select name="plan">${P.plans.map((p) => `<option value="${p.id}" ${p.id === a.plan ? 'selected' : ''}>${esc(PLAN[p.id].name)} — ${inr(p.price)} a month</option>`).join('')}</select></label>
+        <label>Months<select name="months">${[1, 3, 6, 12].map((m) => `<option value="${m}">${m}</option>`).join('')}</select></label></div>
+        <p class="muted"><small>Paid securely on Stripe's page; your chamber is active the moment the payment goes through. ${esc(P.gst_note || '')} Fees are prepaid and non-refundable (Terms, section 7).</small></p>
+        <p class="err" id="cerr"></p><button class="btn primary">Pay by card</button></form>${cardOnly ? '' : '<h4>Or pay by UPI or bank transfer</h4>'}` : ''}
+      ${cardOnly ? '' : `
       <form class="form" id="pf"><div class="two"><label>Plan<select name="plan">${P.plans.map((p) => `<option value="${p.id}" ${p.id === a.plan ? 'selected' : ''}>${esc(PLAN[p.id].name)} — ${inr(p.price)} a month</option>`).join('')}</select></label>
         <label>Months<select name="months">${[1, 3, 6, 12].map((m) => `<option value="${m}">${m}</option>`).join('')}</select></label></div>
         <div id="qr"></div>
         <div class="two"><label>Paid by<select name="method"><option value="upi">UPI</option><option value="bank">Bank transfer</option></select></label>
           <label>Transaction reference (UTR)<input name="reference" required minlength="6" maxlength="120" placeholder="12-digit UPI reference or bank UTR"></label></div>
         <p class="muted"><small>${esc(P.gst_note || '')} Fees are prepaid and non-refundable (Terms, section 7).</small></p>
-        <p class="err" id="perr"></p><button class="btn primary">I have paid — submit the reference</button></form>`;
+        <p class="err" id="perr"></p><button class="btn primary">I have paid — submit the reference</button></form>`}`;
+    const cf = $('#cf');
+    if (cf) cf.onsubmit = async (e) => {
+      e.preventDefault();
+      cf.querySelector('button').disabled = true;
+      try { const x = await api('POST', '/api/platform/stripe/checkout', { plan: cf.plan.value, months: Number(cf.months.value) }); location.href = x.url; }
+      catch (x) { $('#cerr').textContent = x.message; cf.querySelector('button').disabled = false; }
+    };
     const f = $('#pf');
+    if (!f) return;
     const qr = async () => {
       const q = await api('GET', `/api/platform/upi?plan=${f.plan.value}&months=${f.months.value}`);
       $('#qr').innerHTML = `<div class="qr">${q.qr ? `<img src="${q.qr}" alt="UPI QR code">` : ''}<div><p>Amount: <b>${inr(q.amount)}</b> (plus GST if applicable)</p>

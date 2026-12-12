@@ -69,7 +69,8 @@ app.disable('x-powered-by');
 app.set('trust proxy', 'loopback');
 // JSON bodies: small, except a spot report, which may carry pictures of Hindi text drawn by the browser
 const jsonSmall = express.json({ limit: '200kb' }), jsonReport = express.json({ limit: '6mb' });
-app.use((req, res, next) => (/^\/api\/spots\/\d+\/report$/.test(req.path) ? jsonReport : jsonSmall)(req, res, next));
+// Stripe's webhook keeps its raw body (its signature is checked on the exact bytes)
+app.use((req, res, next) => (req.path === '/api/platform/stripe/webhook' ? next() : (/^\/api\/spots\/\d+\/report$/.test(req.path) ? jsonReport : jsonSmall)(req, res, next)));
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 // each chamber's own time zone decides "today" and when reminders go out (cached for a minute)
 zone.def = REGION.tz;
@@ -106,7 +107,8 @@ async function currentUser(req) {
   // production: one signed cookie carries the chamber and the user together, so they cannot be mixed and matched
   const uid = PLATFORM ? (req.ctx && req.ctx.uid) : readSession(parseCookies(req.headers.cookie)[COOKIE]);
   if (!uid) return null;
-  const [[u]] = await pool.query('SELECT * FROM users WHERE id = ? AND active = 1', [uid]);
+  // a cookie from a chamber that has since been deleted: simply signed out
+  const [[u]] = await pool.query('SELECT * FROM users WHERE id = ? AND active = 1', [uid]).catch((e) => { if (e.code === 'ER_BAD_DB_ERROR') return [[null]]; throw e; });
   return u || null;
 }
 // What a client may use before accepting the current privacy notice (DPDP): their own profile and data rights.
